@@ -131,3 +131,7 @@ Buttons have 44px minimum height and weight 600; compact table actions are 36px.
 ## Compact operator workspace
 
 The default compact density reduces list, panel and form spacing while keeping 40–44px controls, visible focus and 16px mobile inputs. The header density toggle persists in local browser storage and restores the comfortable layout. Desktop navigation stays visible within a scrollable sticky rail. Long operator collections use local search, explicit counts and 8/20/50/all paging; no data is removed. Routes use their existing global search, which expands matching infrastructure disclosures. Technical frontend entries and certificate composition are collapsed initially. Exchange summaries distinguish external ports, internal ports and SNI/STARTTLS.
+
+## Exchange workspace
+
+The retained Exchange editor groups existing controls into Domains, Certificates, Web services and Mail tab panels. Tabs use roving keyboard focus and arrow/Home/End navigation; values remain in the DOM when panels are hidden. Individual service details start collapsed. Validation activates the panel and disclosures containing the invalid field. Tab navigation and review actions stay available while scrolling. During preview, explicit status copy and disabled form controls prevent repeated submission; original disabled states and values are restored on completion or error.

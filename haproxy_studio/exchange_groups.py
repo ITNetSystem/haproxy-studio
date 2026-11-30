@@ -60,6 +60,11 @@ class DraftEngine:
     def __init__(self,parent,raw):self.parent=parent;self.raw=raw
     def __getattr__(self,name):return getattr(self.parent,name)
     def snapshot(self):return self.raw,hashlib.sha256(self.raw).hexdigest()
+    def validate(self,raw,files=None):
+        if files:raise ValueError('Групповой редактор не меняет дополнительные файлы.')
+        # Intermediate candidates are never offered or applied. Validate the complete
+        # group once through the real engine below, including self-publication guards.
+        return dict(ok=True,output='Промежуточный вариант группы; итоговая проверка впереди.')
 
 def preview(manager,value):
     engine=manager.engine

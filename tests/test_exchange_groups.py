@@ -53,3 +53,17 @@ class ExchangeGroupTests(ServicesFixture):
         mail=self.manager.normalize(self.data('submission',certificate='',backends=[dict(host='192.0.2.5',port=587)]),'f'*16)
         result=groups(models+[mail],base,self.settings)
         self.assertEqual(1,len(result));self.assertIn(mail['id'],result[0]['members'])
+
+    def test_group_validates_final_configuration_once(self):
+        from unittest.mock import patch
+        c=self.adopt()
+        with patch.object(self.engine,'validate',wraps=self.engine.validate) as validate:
+            checked,draft=preview(self.manager,self.request(c))
+        self.assertTrue(checked['ok']);self.assertEqual(1,validate.call_count);self.assertEqual(draft['raw'],validate.call_args[0][0])
+
+    def test_final_native_validation_failure_is_never_reported_as_valid(self):
+        from unittest.mock import patch
+        c=self.adopt();before=self.config.read_bytes()
+        with patch.object(self.engine,'validate',return_value=dict(ok=False,output='native validation failed')) as validate:
+            checked,draft=preview(self.manager,self.request(c))
+        self.assertFalse(checked['ok']);self.assertEqual(1,validate.call_count);self.assertEqual(before,self.config.read_bytes())
