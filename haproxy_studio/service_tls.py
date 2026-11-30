@@ -144,7 +144,7 @@ class Resolver:
                     else:status='ambiguous';message='Несколько подходящих сертификатов; однозначный выбор не подтверждён.'
                 else:status='ok';message='Сертификат подходит по домену и сроку действия.'
                 rows.append(dict(domain=domain,port=port,frontend=section['name'],listener_address=bind.get('host',''),listener_port=listener_port,mode=mode,status=status,message=message,certificates=selected,warnings=issues))
-        return dict(mode=mode,enabled=model.get('enabled',True),rows=rows)
+        return dict(mode=mode,enabled=model.get('enabled',True),rows=rows,bindings=[dict(frontend=s['name'],listener_address=b.get('host',''),listener_port=b['lo'],certificates=[c for c,_ in self.bind_files(b)[0]]) for s,b in listeners])
 
     def discovered(self,item):
         section=next((s for s in self.sections if s['name']==item['frontend'] and s['type'] in ('frontend','listen')),None)

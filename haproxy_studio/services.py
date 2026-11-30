@@ -535,6 +535,12 @@ class ServiceManager:
                 data.setdefault('acl_prefix',existing['acl_prefix'])
                 if data['acl_prefix']!=existing['acl_prefix']:raise ValueError('Переименование ACL выполняется через «Понятные имена в конфиге».')
             import_changes=data.pop('import_changes',None)
+            certificate_additions=data.pop('add_certificates',[])
+            certificate_notes=[]
+            if certificate_additions:
+                from .bind_certificates import attach
+                if not existing:raise ValueError('Сначала создайте публикацию.')
+                base,certificate_notes=attach(self,base,existing,certificate_additions)
             affected=[]
             if import_changes and not (existing and existing.get('import_pool')):raise ValueError('Настройки общего пула доступны только импортированной публикации.')
             if existing and 'rdweb_client' not in existing and data.get('rdweb_client')==('standard' if data.get('protocol')=='rdweb' else 'none'):data.pop('rdweb_client')
@@ -567,6 +573,7 @@ class ServiceManager:
             from .service_types import classify
             label=classify(model,bindings(base),self.engine.settings)['label']
             summary=[('Изменить' if existing else 'Опубликовать')+' «'+model['name']+'»: '+label+'.',('Домен '+model['domain']+model['path']+', ' if model['domain'] else '')+'внешний TCP-порт '+str(model['port'])+'.','Серверы: '+', '.join(address(s['host'],s['port']) for s in model['backends'])+'.']
+            summary+=certificate_notes
             if import_changes:summary.append('Изменить параметры общего backend '+model['import_pool']+'. Связанные публикации: '+', '.join(affected)+'. Изменение затронет также ручные маршруты и default_backend, использующие этот пул.')
             if not model['enabled']:summary.append('Публикация будет выключена. Её порт и маршруты не активируются.')
             if model['redirect']:summary.append('HTTP на порту '+str(model['http_port'])+' → HTTPS на порту '+str(model['port'])+'.')
