@@ -242,6 +242,10 @@ class Application:
                     from .certificate_names import preview as preview_certificate_name
                     checked,draft=preview_certificate_name(app.engine,value)
                     return self.reply(200,app.store_draft(checked,draft,key))
+                if path == base + '/api/certificates/preview-relink':
+                    from .certificate_names import preview as preview_certificate_name
+                    checked,draft=preview_certificate_name(app.engine,value,relink=True)
+                    return self.reply(200,app.store_draft(checked,draft,key))
                 if path == base + '/api/certificates/preview-replace':
                     checked,draft=app.resources.replace_certificate(value)
                     return self.reply(200,app.store_draft(checked,draft,key))
