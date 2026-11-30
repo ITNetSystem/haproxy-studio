@@ -65,8 +65,10 @@ def preview(manager,value,revision,action='upsert'):
         child.engine.raw=draft['raw']
     # Omission never silently removes existing listeners.
     if action!='delete' and set(old)-seen:raise ValueError('Передайте все существующие почтовые службы; для отключения снимите флажок службы.')
-    candidate=child.engine.raw;checked=engine.validate(candidate)
-    checked.update(changed=candidate!=raw,diff=''.join(difflib.unified_diff(mask(raw)[0].splitlines(True),mask(candidate)[0].splitlines(True),fromfile='До',tofile='Exchange: HTTPS и почта')),summary=['Exchange и почтовые службы применяются одной операцией.'],warnings=['Почтовые службы должны быть включены на Exchange. SNI применим к IMAPS/SMTPS; IMAP 143 и SMTP Submission 587 передаются с STARTTLS без расшифровки. Для разных организаций на 143/587 нужны отдельные IP/порты либо общий почтовый пул.'])
+    from .tls_selection import cleanup as cleanup_certificates
+    candidate,cleanup_notes=cleanup_certificates(manager,raw,child.engine.raw)
+    checked=engine.validate(candidate)
+    checked.update(changed=candidate!=raw,diff=''.join(difflib.unified_diff(mask(raw)[0].splitlines(True),mask(candidate)[0].splitlines(True),fromfile='До',tofile='Exchange: HTTPS и почта')),summary=['Exchange и почтовые службы применяются одной операцией.'],warnings=cleanup_notes+['Почтовые службы должны быть включены на Exchange. SNI применим к IMAPS/SMTPS; IMAP 143 и SMTP Submission 587 передаются с STARTTLS без расшифровки. Для разных организаций на 143/587 нужны отдельные IP/порты либо общий почтовый пул.'])
     return checked,dict(raw=candidate,revision=actual,reason='service:exchange-mail')
 
 def attach_inventory(groups,items,models):

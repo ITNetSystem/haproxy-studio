@@ -57,6 +57,7 @@ def groups(models,base,settings):
     return attach(result,models,actual)
 
 class DraftEngine:
+    group_preview=True
     def __init__(self,parent,raw):self.parent=parent;self.raw=raw
     def __getattr__(self,name):return getattr(self.parent,name)
     def snapshot(self):return self.raw,hashlib.sha256(self.raw).hexdigest()
@@ -93,6 +94,7 @@ def preview(manager,value):
     for m in patches.values():
         old=next(x for x in models if x['id']==m['id'])
         if old.get('import_pool') and action=='upsert' and 'backends' in m and m['backends']!=pool_servers(original_pools[old['import_pool']]):raise ValueError('Меняйте серверы через параметры общего backend.')
+    selections={m['id']:m.pop('keep_certificates') for m in patches.values() if 'keep_certificates' in m}
     draft_engine=DraftEngine(engine,original);child=ServiceManager(draft_engine);notes=[];summary=[]
     for identifier in group['members']:
         m=patches[identifier]
@@ -104,6 +106,11 @@ def preview(manager,value):
         draft_engine.raw=draft['raw'];notes+=checked.get('warnings',[]);summary+=checked.get('summary',[])
     if engine.snapshot()[1]!=revision:raise Conflict('Конфигурация изменилась во время проверки Exchange.')
     import difflib
-    raw=draft_engine.raw;checked=engine.validate(raw)
+    raw=draft_engine.raw
+    from .tls_selection import select as select_certificates,cleanup as cleanup_certificates
+    for identifier,keep in selections.items():
+        raw,extra=select_certificates(manager,raw,identifier,keep);notes+=extra
+    raw,extra=cleanup_certificates(manager,original,raw);notes+=extra
+    checked=engine.validate(raw)
     checked.update(changed=raw!=original,summary=[('Удалить' if action=='delete' else 'Изменить')+' '+group['name']+': служб '+str(len(group['members']))+'. Все изменения применяются одним файлом и одним reload.']+summary,warnings=list(dict.fromkeys(notes)),diff=''.join(difflib.unified_diff(mask(original)[0].splitlines(True),mask(raw)[0].splitlines(True),fromfile='Текущая конфигурация',tofile=group['name'])))
     return checked,dict(raw=raw,revision=revision,reason='service:exchange-group')

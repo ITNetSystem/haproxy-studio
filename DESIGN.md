@@ -135,3 +135,5 @@ The default compact density reduces list, panel and form spacing while keeping 4
 ## Exchange workspace
 
 The retained Exchange editor groups existing controls into Domains, Certificates, Web services and Mail tab panels. Tabs use roving keyboard focus and arrow/Home/End navigation; values remain in the DOM when panels are hidden. Individual service details start collapsed. Validation activates the panel and disclosures containing the invalid field. Tab navigation and review actions stay available while scrolling. During preview, explicit status copy and disabled form controls prevent repeated submission; original disabled states and values are restored on completion or error.
+
+TLS certificate selection uses bounded, scrollable checkbox lists rather than modifier-key multi-selects. Checked files reflect the current bind; unchecked files request detachment on review/apply. Expired bound files remain deselectable. Dependencies name the affected service/domain and prevent removing a still-required certificate. The actual connected file list remains distinct from the proposed checkbox state until apply.

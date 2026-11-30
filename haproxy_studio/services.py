@@ -535,6 +535,19 @@ class ServiceManager:
                 data.setdefault('acl_prefix',existing['acl_prefix'])
                 if data['acl_prefix']!=existing['acl_prefix']:raise ValueError('Переименование ACL выполняется через «Понятные имена в конфиге».')
             import_changes=data.pop('import_changes',None)
+            selected_certificates=data.pop('keep_certificates',None)
+            if data.get('tls_mode',existing.get('tls_mode') if existing else '')!='terminate':selected_certificates=None
+            if selected_certificates is not None and existing and not existing.get('import_pool'):
+                if not isinstance(selected_certificates,list) or not selected_certificates:raise ValueError('Оставьте хотя бы один сертификат TLS-службы.')
+                owned=[n for n in existing.get('certificates',[existing.get('certificate')]) if n in selected_certificates]
+                if not owned:
+                    from .certificate_info import metadata
+                    owned=[]
+                    for name in selected_certificates:
+                        info=metadata(self.engine,self.certificate_path(name))
+                        if info['readable'] and not info['expired'] and not info['not_yet_valid']:owned.append(name)
+                if not owned:raise ValueError('Выберите действующий сертификат TLS-службы.')
+                data['certificate']=existing['certificate'] if existing.get('certificate') in owned else owned[0];data['certificates']=owned
             certificate_additions=data.pop('add_certificates',[])
             certificate_notes=[]
             if certificate_additions:
@@ -582,6 +595,11 @@ class ServiceManager:
             from .naming import changes,references
             base=references(base,changes(existing,model))
         candidate,warnings=self.render(base,models,probe,owned)
+        from .tls_selection import select as select_certificates,cleanup as cleanup_certificates
+        if action!='delete' and selected_certificates is not None:
+            candidate,notes=select_certificates(self,candidate,model['id'],selected_certificates);warnings+=notes
+        if not getattr(self.engine,'group_preview',False):
+            candidate,notes=cleanup_certificates(self,raw,candidate);warnings+=notes
         checked=self.engine.validate(candidate)
         checked['baseline']=self.engine.validate(raw)
         import difflib
