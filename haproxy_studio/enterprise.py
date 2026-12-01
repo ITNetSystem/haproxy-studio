@@ -96,9 +96,10 @@ def normalize(manager,data,m):
         if status!='2xx3xx':number(status,'HTTP-код пути',100,599)
         health_path=row.get('health_path',m['health_path'])
         if not isinstance(health_path,str) or not re.fullmatch(r'/[A-Za-z0-9/_~.\-?=&%]*',health_path):raise ValueError('Некорректная страница проверки пути.')
-        balance=row.get('balance',m['balance'])
+        balance=m['balance'] if row.get('inherit_balance') is True else row.get('balance',m['balance'])
         if balance not in ('roundrobin','leastconn','source'):raise ValueError('Некорректная балансировка пути.')
         m['routes'].append(dict(inherit_pool=inherit,match=match,path=prefix,action=action,health_path=health_path,health_status=status,timeout=number(row.get('timeout',m['timeout']),'Таймаут пути',5,86400),balance=balance,backends=servers))
+        if 'inherit_balance' in row:m['routes'][-1]['inherit_balance']=row['inherit_balance'] is True
     return m
 
 def model_domains(m):return m.get('domains') or [m['domain']]

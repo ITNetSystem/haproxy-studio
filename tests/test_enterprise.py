@@ -48,4 +48,11 @@ class EnterpriseTests(fixtures.ServicesFixture):
         extra=('frontend existing_mail\n    bind 127.0.0.1:16465 ssl crt '+str(self.certs/'leaf.pem')+'\n    mode tcp\n    default_backend old_mail\nbackend old_mail\n    mode tcp\n    server old 192.0.2.1:465\n').encode();original=fixtures.BASE+extra;self.config.write_bytes(original)
         result,draft=self.compile(self.data('smtps',port=16465,bind_address='127.0.0.1',tls_mode='terminate',sni_routing=True,sni_domains='app.example.test'));self.assertTrue(result['ok'],result['output']);self.assertEqual(original,clean(draft['raw'])[0].encode());self.assertIn(b'ssl_fc_sni -i app.example.test',draft['raw'])
 
+
+    def test_explicit_and_inherited_route_balance_survive_roundtrip(self):
+        data=self.data('exchange',balance='leastconn',routes=[dict(path='/owa',action='backend',inherit_balance=True,balance='roundrobin'),dict(path='/ews',action='backend',balance='source')])
+        checked,draft=self.preview(data);self.assertTrue(checked['ok'],checked['output'])
+        from haproxy_studio.services import clean
+        model=clean(draft['raw'])[1][0];self.assertEqual('leastconn',model['routes'][0]['balance']);self.assertTrue(model['routes'][0]['inherit_balance']);self.assertEqual('source',model['routes'][1]['balance']);self.config.write_bytes(draft['raw']);model['balance']='roundrobin';checked,next_draft=self.preview(model);self.assertTrue(checked['ok'],checked['output']);updated=clean(next_draft['raw'])[1][0];self.assertEqual('roundrobin',updated['routes'][0]['balance']);self.assertEqual('source',updated['routes'][1]['balance'])
+
 if __name__=='__main__':unittest.main()

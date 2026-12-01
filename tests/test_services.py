@@ -126,4 +126,8 @@ class ServicesTests(ServicesFixture):
         with self.assertRaises(Conflict):self.manager.preview(self.data(),revision,probe=False)
         self.assertEqual(BASE+b'# external\n',self.config.read_bytes())
 
+
+    def test_catalog_lists_generated_tcp_and_https_listeners(self):
+        checked,draft=self.preview(self.data());self.assertTrue(checked['ok']);self.config.write_bytes(draft['raw']);checked,draft=self.preview(self.data('submission',port=1587));self.assertTrue(checked['ok']);self.config.write_bytes(draft['raw']);catalog=self.manager.catalog();ports={b['port']:b for listener in catalog['listeners'] for b in listener['bindings']};self.assertTrue(ports[443]['tls']);self.assertIn(1587,ports);self.assertFalse(ports[1587]['tls'])
+
 if __name__=='__main__':unittest.main()

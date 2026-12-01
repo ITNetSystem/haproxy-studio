@@ -137,3 +137,11 @@ The default compact density reduces list, panel and form spacing while keeping 4
 The retained Exchange editor groups existing controls into Domains, Certificates, Web services and Mail tab panels. Tabs use roving keyboard focus and arrow/Home/End navigation; values remain in the DOM when panels are hidden. Individual service details start collapsed. Validation activates the panel and disclosures containing the invalid field. Tab navigation and review actions stay available while scrolling. During preview, explicit status copy and disabled form controls prevent repeated submission; original disabled states and values are restored on completion or error.
 
 TLS certificate selection uses bounded, scrollable checkbox lists rather than modifier-key multi-selects. Checked files reflect the current bind; unchecked files request detachment on review/apply. Expired bound files remain deselectable. Dependencies name the affected service/domain and prevent removing a still-required certificate. The actual connected file list remains distinct from the proposed checkbox state until apply.
+
+## Publication cards and Exchange authoring (0.30)
+
+A publication card presents the service title with right-aligned availability disclosure, then edit/toggle/delete actions, domain/URL rows and collapsed transport details. Node status rows use semantic green/red backgrounds and text; missing data and unchecked probes remain neutral. A physical host appears once across Exchange ports, with per-port checks inside. Technical listener names stay behind disclosures. At mobile widths the availability disclosure follows the title and actions wrap.
+
+Overview disclosures retain stable service/server keys across refresh, including keyboard summary focus. State is captured just before DOM replacement so toggles made during the request are not lost.
+
+Exchange authoring uses protocol-specific sections: domains, DAG nodes and main balancing, HTTPS input, individual web routes, and mail disclosures for 465/993/143/587. Clean templates omit generic site prefix/Host/PROXY controls; retained nondefault settings remain editable. New routes may inherit balancing; overriding previously explicit choices requires an explicit action. Mail pools have their own balance selector.
