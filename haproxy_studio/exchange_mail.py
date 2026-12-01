@@ -39,6 +39,8 @@ def attach(result,models,pool_addresses=None):
 def preview(manager,value,revision,action='upsert'):
     from .exchange_groups import DraftEngine,groups
     if not isinstance(value,dict) or action not in ('upsert','delete'):raise ValueError('Некорректное действие Exchange.')
+    from .domain_bindings import prepare,mail_rows
+    if action=='upsert':value=prepare(manager,value)
     engine=manager.engine;raw,actual=engine.snapshot()
     if revision!=actual:raise Conflict('Конфигурация изменилась. Обновите сервисы.')
     base,models=clean(raw);group=next((g for g in groups(models,base,engine.settings) if g.get('native')==value['id']),None) if value.get('id') else None
@@ -47,6 +49,7 @@ def preview(manager,value,revision,action='upsert'):
     if not checked['ok']:return checked,draft
     child.engine.raw=draft['raw'];_,after=clean(draft['raw']);parent=value.get('id') or next(m['id'] for m in after if m['id'] not in {x['id'] for x in models})
     old={m['id']:m for m in models if group and m['id'] in group['members'] and mail_protocol(m) in ('imaps','smtps','imap','submission')}
+    if action=='upsert':mail=mail_rows(manager,value,mail,old)
     if mail is None or action=='delete':mail=[dict(m,enabled=value.get('enabled',m['enabled'])) for m in old.values()]
     if not isinstance(mail,list) or len(mail)>16:raise ValueError('Некорректный список почтовых служб Exchange.')
     seen=set()

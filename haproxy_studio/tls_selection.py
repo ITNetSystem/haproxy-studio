@@ -55,6 +55,11 @@ def update(manager,raw,target,keep):
         for n in additions:
             if n not in names:names.append(n)
         model['certificates']=names
+        for row in model.get('domain_bindings',[]):
+            if row.get('certificate') and canonical(root/row['certificate']) in remove:
+                replacement=next((n for n in names if all(resolver.covers(resolver.certificate(root/n),d) for d in row['domains'])),None)
+                if not replacement:raise ValueError('Выберите сертификат для доменов '+', '.join(row['domains'])+'.')
+                row['certificate']=replacement
         if model.get('certificate') and canonical(root/model['certificate']) in remove:model['certificate']=names[0] if names else ''
         if not model.get('import_pool') and not model['certificate']:raise ValueError('У службы «'+model['name']+'» должен остаться сертификат.')
     targets=[b for s in bindings(base) if s['name']==front for b in s['binds'] if b['host']==host and b['lo']==port and b['tls']]

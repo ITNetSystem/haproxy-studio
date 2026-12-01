@@ -129,6 +129,8 @@ class ServiceManager:
 
     def normalize(self,data,identifier):
         if not isinstance(data,dict):raise ValueError('Ожидаются поля сервиса.')
+        from .domain_bindings import prepare
+        data=prepare(self,data)
         protocol=data.get('protocol','https')
         if protocol not in PRESETS:raise ValueError('Выберите поддерживаемый протокол.')
         if protocol=='exchange':
@@ -227,6 +229,8 @@ class ServiceManager:
         if data.get('exchange_parent'):
             if not isinstance(data['exchange_parent'],str) or not re.fullmatch(r'[a-f0-9]{16}',data['exchange_parent']):raise ValueError('Некорректная связь Exchange.')
             model['exchange_parent']=data['exchange_parent']
+            if 'exchange_inherit_pool' in data:model['exchange_inherit_pool']=data['exchange_inherit_pool'] is True
+        if 'domain_bindings' in data:model['domain_bindings']=data['domain_bindings']
         return normalize_acl(data,normalize_type(data,normalize_names(data,preserve(self,data,normalize_rdweb(data,normalize(self,data,model))))))
 
     def certificate_path(self,name):
@@ -579,6 +583,10 @@ class ServiceManager:
                 from .import_settings import patch as patch_import
                 base,affected=patch_import(base,existing,import_changes,models)
             model=self.normalize(data,identifier or secrets.token_hex(8))
+            from .domain_bindings import reconcile
+            reconciled,notes=reconcile(self,raw,existing,model)
+            certificate_notes+=notes
+            if reconciled!=raw:base,models=clean(reconciled)
             if existing and existing.get('import_pool'):
                 from .acl_import import pool_servers
                 model['backends']=[dict(next((old for old in existing['backends'] if old['name']==row['name']),{}),**row) for row in pool_servers(next(s for s in bindings(base) if s['type']=='backend' and s['name']==existing['import_pool']))] if import_changes else existing['backends']

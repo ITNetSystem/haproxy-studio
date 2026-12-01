@@ -140,8 +140,12 @@ TLS certificate selection uses bounded, scrollable checkbox lists rather than mo
 
 ## Publication cards and Exchange authoring (0.30)
 
-A publication card presents the service title with right-aligned availability disclosure, then edit/toggle/delete actions, domain/URL rows and collapsed transport details. Node status rows use semantic green/red backgrounds and text; missing data and unchecked probes remain neutral. A physical host appears once across Exchange ports, with per-port checks inside. Technical listener names stay behind disclosures. At mobile widths the availability disclosure follows the title and actions wrap.
+A publication card presents the service title with right-aligned availability disclosure, then edit/toggle/delete actions, plain inline domains and collapsed transport details. Node status rows use semantic green/red backgrounds and text; missing data and unchecked probes remain neutral. A physical host appears once across Exchange ports, with per-port checks inside. Listener names appear inline immediately after the TLS termination mode. At mobile widths the availability disclosure follows the title and actions wrap.
 
 Overview disclosures retain stable service/server keys across refresh, including keyboard summary focus. State is captured just before DOM replacement so toggles made during the request are not lost.
 
 Exchange authoring uses protocol-specific sections: domains, DAG nodes and main balancing, HTTPS input, individual web routes, and mail disclosures for 465/993/143/587. Clean templates omit generic site prefix/Host/PROXY controls; retained nondefault settings remain editable. New routes may inherit balancing; overriding previously explicit choices requires an explicit action. Mail pools have their own balance selector.
+
+## Domain-based publishing (0.31)
+
+Authoring order is Listener, explicit domain/certificate/protocol membership, standard Exchange ACL checkboxes, then Backend. Domain rows use one primary radio, scoped certificate selectors and protocol checkboxes, with upload retained nearby. Shared listener inventories must never define publication membership or search terms. The mobile table becomes labeled stacked rows without clipping. Exchange exposes eight standard paths; unchecked means deny403. Retained custom route settings remain intact. Backend has one name field, server rows and inline TLS/verification/SNI controls, with a disabled SNI name input when off. Cards have no internal separator rules or URL links. Imported complex ACLs retain their existing safe editor.
