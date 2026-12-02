@@ -153,3 +153,7 @@ Authoring order is Listener, explicit domain/certificate/protocol membership, st
 ## Simplified transport controls (0.32)
 
 Listener IP/port is the only new-publication listener selector. New mail services inherit backend membership and balancing; retained custom pools are described without silently replacing them. Non-SNI fallback is an explained compatibility disclosure, not a primary checkbox. Certificate upload progressively reveals format-specific inputs and password fields, with a single multi-file control for separate leaf/key/chain files. Service availability uses semantic OK/unavailable/partial states, and checks describe named protocols, external ports and destinations rather than raw runtime codes. Wizard copy uses the available content width.
+
+## Publication ownership and compact servers (0.33)
+
+Certificate selection reads per-domain publication bindings from SQLite, never shared-bind certificate inventories. Unresolved old choices remain explicit rather than selecting all candidates. Shared listener facts remain distinct from owned publication domains; only logical service names/domains/server addresses enter search. Availability badges sit adjacent to titles. Actions and plain domains follow, with one collapsed server group per physical host and compact protocol/port/status rows inside. Nested disclosure keys include publication and host identity. External configuration drift has an explicit adoption action; normal editing cannot overwrite it.

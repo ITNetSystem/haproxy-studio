@@ -40,9 +40,9 @@ class RdsHttpsTests(ServicesFixture):
                     with self.assertRaises(ValueError):self.preview(self.data(protocol,**change))
         checked,draft=self.preview(self.data('rdgateway'));self.config.write_bytes(draft['raw'])
         with self.assertRaisesRegex(ValueError,'SNI-домен'):self.preview(self.data('rdweb'))
-    def test_existing_terminated_https_listener_is_not_changed_to_passthrough(self):
+    def test_existing_https_is_preserved_behind_shared_tcp_listener(self):
         original=BASE+('frontend terminated\n    bind 127.0.0.1:18443 ssl crt '+str(self.certs/'leaf.pem')+'\n    mode http\n    default_backend old\n').encode();self.config.write_bytes(original)
-        with self.assertRaisesRegex(ValueError,'несовместимым'):self.preview(self.data('rdgateway',port=18443,bind_address='127.0.0.1'))
+        checked,draft=self.preview(self.data('rdgateway',port=18443,bind_address='127.0.0.1'));self.assertTrue(checked['ok'],checked['output']);self.assertIn(b'mode tcp',draft['raw']);self.assertIn(b'accept-proxy ssl crt',draft['raw'])
         self.assertEqual(original,self.config.read_bytes())
     def test_real_tls_sni_and_rpc_or_web_payload_survive_unchanged(self):
         class Echo(socketserver.BaseRequestHandler):

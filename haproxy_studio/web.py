@@ -26,6 +26,8 @@ class Application:
     def __init__(self, settings):
         self.settings = settings
         self.engine = Engine(settings)
+        from .registry import Registry
+        self.engine.registry = Registry(self.engine)
         self.services = ServiceManager(self.engine)
         self.resources = Resources(self.engine)
         self.sessions, self.drafts, self.failures = {}, {}, []
@@ -281,6 +283,8 @@ class Application:
                     from .exchange_groups import preview as preview_exchange
                     checked,draft=preview_exchange(app.services,value)
                     return self.reply(200,app.store_draft(checked,draft,key))
+                if path == base + '/api/services/registry/sync':
+                    return self.reply(200,app.engine.registry.adopt(value.get('revision')))
                 if path == base + '/api/services/preview':
                     service=value.get('service', {})
                     from .services import clean as clean_services

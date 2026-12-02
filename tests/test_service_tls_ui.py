@@ -22,6 +22,7 @@ assert.equal((html.match(/Company SSL/g)||[]).length,1);assert(html.includes('С
 assert(html.includes('data-go="certificates"'));
 assert(!context.window.StudioTLS.card([remote]).includes('data-go="certificates"'));
 const bad=context.window.StudioTLS.card([{enabled:true,rows:[{...row,status:'expired',message:'Expired',certificates:[{...cert,expired:true}]}]}]);
+const editor=context.window.StudioTLS.editor([{id:'one'}],{service_bindings:{one:[{domain:'app.example.test',port:443,mode:'terminate',certificates:['company.pem'],status:'inferred'}]},service_tls:{one:report},certificates:[{...cert,readable:true},{name:'foreign.pem',label:'Foreign',readable:true}]});assert(editor.includes('data-publication-certificate'));assert(editor.includes('value="company.pem" selected'));assert(!editor.includes('value="foreign.pem" selected'));assert(!editor.includes('data-cert-choice'));
 assert(bad.includes('предупреждения'));assert(bad.includes('Истёк'));assert(!bad.includes('PRIVATE KEY'));
 '''
         subprocess.run([node,'-e',script,str(file)],check=True,capture_output=True)

@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -212,6 +213,8 @@ class Engine:
             previous, revision = self.snapshot()
             if revision != draft['revision']:
                 raise Conflict('Конфигурация изменилась после проверки. Повторите проверку.')
+            registry=getattr(self,'registry',None)
+            if registry:registry.assert_current(revision)
             from .certificate_names import install as install_certificate_alias
             with install_certificate_alias(self,draft.get('certificate_alias')):
                 files = draft.get('files', {})
@@ -229,10 +232,12 @@ class Engine:
                 if draft.get('certificate_alias') and previous==draft['raw'] and all(originals[p]==raw for p,raw in changes.items()):
                     self.audit('certificate-name',name=draft['certificate_alias']['target'])
                     return dict(ok=True,message='Понятное имя PEM сохранено. Ссылок в конфиге не было; reload не требовался. Старый PEM сохранён.')
+                registry_plan=registry.plan(draft['raw'],files) if registry else None
                 backup = time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4)
                 folder = self.state / 'backups' / backup
                 folder.mkdir(mode=0o700)
                 shutil.copy2(self.config, folder / 'haproxy.cfg')
+                if registry:registry.backup(folder)
                 if self.extra and self.extra.is_dir():
                     shutil.copytree(self.extra, folder / 'conf.d')
                 (folder / 'meta.json').write_text(json.dumps(dict(id=backup, time=time.time(), reason=draft['reason'])))
@@ -243,7 +248,11 @@ class Engine:
                     from .service_types import type_only_change
                     if files or cert_change or draft.get('studio_origin') or not type_only_change(previous,draft['raw']):
                         raise ValueError('Уточнение типа содержит изменения маршрутизации. Повторите проверку.')
-                    self.atomic_write(draft['raw'])
+                    try:
+                        self.atomic_write(draft['raw'])
+                        if registry:registry.commit(draft['raw'],self.snapshot()[1],registry_plan)
+                    except Exception:
+                        self.atomic_write(previous);raise
                     self.audit('service-type',backup=backup)
                     return dict(ok=True,backup=backup,metadata_only=True,message='Тип сервиса обновлён. Маршрутизация не менялась; перезагрузка HAProxy не потребовалась.')
                 previous_worker = None
@@ -288,7 +297,8 @@ class Engine:
                     if applied and origin_change:
                         from .selfpublish import install
                         install(self,origin_change)
-                except (OSError, ValueError, subprocess.SubprocessError):
+                    if applied and registry:registry.commit(draft['raw'],self.snapshot()[1],registry_plan)
+                except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error):
                     applied = False
                 if not applied:
                     if cert_change:self.atomic_write(cert_change['previous'],Path(cert_change['target']))

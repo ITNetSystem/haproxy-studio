@@ -95,7 +95,7 @@ def preview(manager,value):
         old=next(x for x in models if x['id']==m['id'])
         if old.get('import_pool') and action=='upsert' and 'backends' in m and m['backends']!=pool_servers(original_pools[old['import_pool']]):raise ValueError('Меняйте серверы через параметры общего backend.')
     selections={m['id']:m.pop('keep_certificates') for m in patches.values() if 'keep_certificates' in m}
-    draft_engine=DraftEngine(engine,original);child=ServiceManager(draft_engine);notes=[];summary=[]
+    draft_engine=DraftEngine(engine,original);draft_engine.certificate_batch={m['id']:m.get('set_certificates',[]) for m in patches.values()};child=ServiceManager(draft_engine);notes=[];summary=[]
     for identifier in group['members']:
         m=patches[identifier]
         if action!='delete' and m.get('import_pool'):

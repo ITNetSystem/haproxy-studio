@@ -207,3 +207,8 @@ New TLS web and Exchange publishing follows Listener → domain/certificate/prot
 ### 0.32: simpler Exchange and certificate forms
 
 HTTPS listener selection is automatic. New Exchange mail services inherit servers and balancing from the main backend while existing custom pools and transports are preserved. Certificate upload shows PEM, PFX/P12 or multiple separate files with contextual password fields, using the same component in publishing and resource maintenance. Cards show semantic health and service checks with external ports and destinations. Gateway publishing no longer offers portal page choices. See the [Russian RDS template guide](docs/rds-templates.ru.md).
+
+
+### 0.33: publication registry and mixed TLS
+
+A private SQLite registry stores publication definitions and per-domain certificate ownership independently of shared listener inventories. Migration leaves HAProxy untouched; external file drift requires explicit adoption, previews never commit the registry, and apply backs up both configuration and database. See [registry](docs/registry.ru.md). HTTPS and RD Gateway can share one public TCP/SNI listener with a loopback TLS terminator preserving existing HTTP rules and client addresses through PROXY v2. See [mixed TLS](docs/mixed-tls.ru.md). Compact cards place status beside the title and group checks by physical server.

@@ -96,6 +96,7 @@ def preview(engine,value,*,relink=False):
             if m[2]=='model':
                 found=re.search(r'^# studio-model (\S+)$',body,re.M);model=unpacked(found[1])
                 if model.get('certificate')==source.name:model['certificate']=target.name
+                for row in model.get('certificate_assignments',[]):row['certificates']=list(dict.fromkeys(target.name if n==source.name else n for n in row['certificates']))
                 for row in model.get('domain_bindings',[]):
                     if row.get('certificate')==source.name:row['certificate']=target.name
                 if model.get('certificates'):model['certificates']=list(dict.fromkeys(target.name if n==source.name else n for n in model['certificates']))

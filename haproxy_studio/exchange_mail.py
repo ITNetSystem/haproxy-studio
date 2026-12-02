@@ -11,6 +11,7 @@ def mail_protocol(model):
 def choose_group(groups,domains,hosts,addresses):
     domain_matches=[g for g in groups if set(domains)&set(g['domains'])]
     address_matches=[g for g in groups if hosts and any(hosts<=addresses.get(i,set()) for i in g['web_members'])]
+    if domains and not domain_matches:return None
     if domain_matches and address_matches:
         matches=[g for g in domain_matches if g in address_matches]
     else:matches=domain_matches or address_matches

@@ -231,7 +231,8 @@ class ServiceManager:
             model['exchange_parent']=data['exchange_parent']
             if 'exchange_inherit_pool' in data:model['exchange_inherit_pool']=data['exchange_inherit_pool'] is True
         if 'domain_bindings' in data:model['domain_bindings']=data['domain_bindings']
-        return normalize_acl(data,normalize_type(data,normalize_names(data,preserve(self,data,normalize_rdweb(data,normalize(self,data,model))))))
+        from .publication_tls import normalize as normalize_publication_tls
+        return normalize_publication_tls(self,data,normalize_acl(data,normalize_type(data,normalize_names(data,preserve(self,data,normalize_rdweb(data,normalize(self,data,model)))))))
 
     def certificate_path(self,name):
         if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_.-]+\.pem',name):raise ValueError('Выберите сертификат из списка или загрузите PEM/CRT и ключ.')
@@ -290,9 +291,15 @@ class ServiceManager:
         tls=Resolver(self.engine,inventory_raw,certificates)
         service_tls={m['id']:tls.model(m) for m in models}
         discovered_tls={item['id']:tls.discovered(item) for item in discovered}
-        return dict(service_tls=service_tls,discovered_tls=discovered_tls,starttls_frontends=starttls_frontends,exchange_groups=grouped_exchange,diagnostic=diagnostic,discovered_services=discovered,studio=dict(bind=self.engine.settings['bind'],port=self.engine.settings['port'],base_path=self.engine.settings['base_path'],public_url=self.engine.settings['public_url']),service_status=statuses,route_runtime=route_runtime,runtime=runtime,services=models,revision=revision,read_only=self.engine.settings['read_only'],presets=[dict(id=k,label=v[0],port=v[1],backend_port=v[2],kind=v[3],tls=v[4],description=v[5]) for k,v in PRESETS.items()],certificates=certificates,https_frontends=[dict(name=s['name'],port=b['lo'],address=b['host']) for s in bindings(base) if s['type']=='frontend' and s['mode']=='http' for b in s['binds'] if b['tls']],listeners=[dict(name=s['name'],mode=s['mode'],bindings=[dict(address=b['host'],port=b['lo'],tls=b['tls']) for b in s['binds']]) for s in bindings(decode(inventory_raw)) if s['binds']],notes=['DNS домена должен указывать на этот сервер. Внешний firewall и правила облачного провайдера настраиваются у провайдера.','Веб-сайты могут разделять HTTP/HTTPS-вход. RDP, почта и сквозной TLS используют отдельный TCP-порт.'])
+        from .registry import ownership
+        service_bindings=ownership(models,tls)
+        registry_info=dict(storage='configuration',stale=False)
+        if getattr(self.engine,'registry',None):registry_info,service_bindings=self.engine.registry.inspect(raw,revision,service_bindings)
+        return dict(registry=registry_info,service_bindings=service_bindings,service_tls=service_tls,discovered_tls=discovered_tls,starttls_frontends=starttls_frontends,exchange_groups=grouped_exchange,diagnostic=diagnostic,discovered_services=discovered,studio=dict(bind=self.engine.settings['bind'],port=self.engine.settings['port'],base_path=self.engine.settings['base_path'],public_url=self.engine.settings['public_url']),service_status=statuses,route_runtime=route_runtime,runtime=runtime,services=models,revision=revision,read_only=self.engine.settings['read_only'],presets=[dict(id=k,label=v[0],port=v[1],backend_port=v[2],kind=v[3],tls=v[4],description=v[5]) for k,v in PRESETS.items()],certificates=certificates,https_frontends=[dict(name=s['name'],port=b['lo'],address=b['host']) for s in bindings(base) if s['type']=='frontend' and s['mode']=='http' for b in s['binds'] if b['tls']],listeners=[dict(name=s['name'],mode=s['mode'],bindings=[dict(address=b['host'],port=b['lo'],tls=b['tls']) for b in s['binds']]) for s in bindings(decode(inventory_raw)) if s['binds']],notes=['DNS домена должен указывать на этот сервер. Внешний firewall и правила облачного провайдера настраиваются у провайдера.','Веб-сайты могут разделять HTTP/HTTPS-вход. RDP, почта и сквозной TLS используют отдельный TCP-порт.'])
 
     def render(self,base,models,probe=True,owned_bindings=None):
+        from .mixed_tls import prepare as prepare_mixed
+        base,mixed_notes=prepare_mixed(self,base,models,probe)
         lines=base.splitlines(keepends=True);parsed=bindings(base)
         prefixes=[m['acl_prefix'].lower() for m in models if m.get('acl_prefix')]
         if len(prefixes)!=len(set(prefixes)):raise ValueError('Префиксы ACL сервисов должны различаться.')
@@ -305,7 +312,7 @@ class ServiceManager:
             for name in pool_names(model):
                 if name.lower() in used:raise ValueError('Имя backend уже используется: '+name+'. Выберите другое имя в настройках сервиса.')
                 used.add(name.lower())
-        insertions={};tls_add={};tail=[];claimed=[];warnings=[]
+        insertions={};tls_add={};tail=[];claimed=[];warnings=list(mixed_notes)
         def labelled(model,kind,body):
             label=model['name'].replace('\n',' ').replace('\r',' ')
             return ('# Сервис: '+label+' | '+kind+' | '+backend_name(model)+'\n' if model.get('acl_prefix') else '')+body
@@ -526,7 +533,10 @@ class ServiceManager:
         if self.engine.settings['read_only']:raise ValueError('Мастер недоступен в режиме наблюдения.')
         raw,actual=self.engine.snapshot()
         if revision!=actual:raise Conflict('Конфигурация изменилась. Обновите список сервисов.')
+        if getattr(self.engine,'registry',None) and not getattr(self.engine,'group_preview',False):self.engine.registry.assert_current(actual)
         base,models=clean(raw);identifier=data.get('id') if isinstance(data,dict) else None
+        if getattr(self.engine,'registry',None) and not getattr(self.engine,'group_preview',False) and self.engine.registry.revision()==actual:
+            models=self.engine.registry.models(actual)
         existing=next((m for m in models if m['id']==identifier),None)
         if identifier and not existing:raise ValueError('Сервис не найден. Обновите список.')
         if action=='delete':
@@ -538,6 +548,19 @@ class ServiceManager:
             if existing and existing.get('acl_prefix'):
                 data.setdefault('acl_prefix',existing['acl_prefix'])
                 if data['acl_prefix']!=existing['acl_prefix']:raise ValueError('Переименование ACL выполняется через «Понятные имена в конфиге».')
+            scoped_certificates=data.pop('set_certificates',None)
+            scoped_notes=[]
+            if scoped_certificates:
+                from .publication_tls import select as select_publication_tls
+                staged,assignments,scoped_notes=select_publication_tls(self,raw,existing,scoped_certificates)
+                base,models=clean(staged)
+                updated=next(m for m in models if m['id']==identifier)
+                data.update(certificate=updated['certificate'],certificates=updated.get('certificates',[]),certificate_assignments=assignments)
+                assignment_map={r['domain']:r['certificates'] for r in assignments}
+                for row in data.get('domain_bindings',[]):
+                    selected={n for d in row['domains'] for n in assignment_map.get(d,[row['certificate']])}
+                    if len(selected)!=1:raise ValueError('Разделите домены с разными сертификатами на отдельные строки таблицы.')
+                    row['certificate']=next(iter(selected))
             import_changes=data.pop('import_changes',None)
             selected_certificates=data.pop('keep_certificates',None)
             if data.get('tls_mode',existing.get('tls_mode') if existing else '')!='terminate':selected_certificates=None
@@ -553,7 +576,7 @@ class ServiceManager:
                 if not owned:raise ValueError('Выберите действующий сертификат TLS-службы.')
                 data['certificate']=existing['certificate'] if existing.get('certificate') in owned else owned[0];data['certificates']=owned
             certificate_additions=data.pop('add_certificates',[])
-            certificate_notes=[]
+            certificate_notes=list(scoped_notes)
             if certificate_additions:
                 from .bind_certificates import attach
                 if not existing:raise ValueError('Сначала создайте публикацию.')
@@ -569,6 +592,7 @@ class ServiceManager:
                     data['acl_prefix']=allocate_acl(data,taken)
             if existing and existing.get('import_pool'):
                 allowed={'import_paths','service_type_override','import_domain_template','name','domain','aliases','domains','sni_domains','enabled','id','update_public_url'}
+                if scoped_certificates:allowed.update({'certificate_assignments','certificate','certificates'})
                 for key,value in data.items():
                     if key=='backends':
                         from .acl_import import pool_servers
@@ -582,6 +606,7 @@ class ServiceManager:
                 if not pool or pool.get('edit_blocked',pool['blocked']):raise ValueError(pool.get('edit_blocked',pool['blocked']) if pool else 'Общий backend не найден.')
                 from .import_settings import patch as patch_import
                 base,affected=patch_import(base,existing,import_changes,models)
+            if existing and not scoped_certificates and data.get('certificate_assignments')!=existing.get('certificate_assignments'):raise ValueError('Изменяйте привязки через выбор сертификата домена публикации.')
             model=self.normalize(data,identifier or secrets.token_hex(8))
             from .domain_bindings import reconcile
             reconciled,notes=reconcile(self,raw,existing,model)

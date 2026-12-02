@@ -55,6 +55,12 @@ def update(manager,raw,target,keep):
         for n in additions:
             if n not in names:names.append(n)
         model['certificates']=names
+        for row in model.get('certificate_assignments',[]):
+            old_names=row['certificates'];remaining=[n for n in old_names if canonical(root/n) not in remove]
+            if not remaining:
+                remaining=[n for n in names if resolver.covers(resolver.certificate(root/n),row['domain'])]
+            if not remaining:raise ValueError('Сертификат ещё нужен домену '+row['domain']+'.')
+            row['certificates']=remaining
         for row in model.get('domain_bindings',[]):
             if row.get('certificate') and canonical(root/row['certificate']) in remove:
                 replacement=next((n for n in names if all(resolver.covers(resolver.certificate(root/n),d) for d in row['domains'])),None)
@@ -70,10 +76,13 @@ def update(manager,raw,target,keep):
             if span[0]!='crt':continue
             value=shlex.split(spans[i+1][0])[0];path=Path(value) if Path(value).is_absolute() else resolver.crt_base/value
             if canonical(path) in remove:patches.append((span.start(),spans[i+1].end()))
-        for start,end in reversed(patches):line=line[:start]+line[end:]
+        replacement=' '.join('crt '+str(p) for p in additions.values()) if patches else ''
+        first_patch=patches[0] if patches else None
+        for start,end in reversed(patches):line=line[:start]+(replacement if (start,end)==first_patch else '')+line[end:]
+        appended={} if patches else additions
         # Keep comments after the appended options.
         match=re.search(r'\s+#',line);comment=line[match.start():].rstrip('\r\n') if match else '';body=line[:match.start()] if match else line.rstrip('\r\n')
-        lines[b['index']]=body.rstrip()+(' '+' '.join('crt '+str(p) for p in additions.values()) if additions else '')+comment+'\n';base=''.join(lines)
+        lines[b['index']]=body.rstrip()+(' '+' '.join('crt '+str(p) for p in appended.values()) if appended else '')+comment+'\n';base=''.join(lines)
     candidate,warnings=manager.render(base,models,probe=False)
     after=Resolver(manager.engine,candidate)
     def check(name,old,new):
@@ -115,6 +124,11 @@ def cleanup(manager,before,raw):
             if len(found)!=1:continue
             certs,issues=now.bind_files(found[0])
             if issues:continue
+            from .registry import ownership
+            _,remaining_models=clean(raw);owners=ownership(remaining_models,now)
+            required=[m['name'] for m in remaining_models if any(name in r['certificates'] for r in owners[m['id']]) and any(key(b)==target for b in now.model(m).get('bindings',[]))]
+            if required:
+                warnings.append('Сертификат '+name+' сохранён на общем входе: принадлежит публикациям '+', '.join(dict.fromkeys(required))+'.');continue
             keep=[c['name'] for c,_ in certs if Path(c['path']).parent.resolve()==root and c['name']!=name]
             try:candidate,notes=update(manager,raw,target,keep)
             except ValueError as error:
