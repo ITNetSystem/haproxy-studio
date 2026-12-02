@@ -42,5 +42,9 @@ class DomainBindingsTests(ServicesFixture):
 
     def test_inherited_mail_servers_follow_parent_without_changing_internal_port(self):
         value=self.data('exchange',domain_bindings=self.rows());_,draft=preview(self.manager,value,self.engine.snapshot()[1]);self.config.write_bytes(draft['raw']);root=next(m for m in clean(draft['raw'])[1] if m['protocol']=='exchange')
-        root['backends'].append(dict(host='192.0.2.16',port=443,weight=1,backup=False));checked,new=preview(self.manager,root,self.engine.snapshot()[1]);self.assertTrue(checked['ok'],checked['output'])
-        mail=[m for m in clean(new['raw'])[1] if m['protocol']!='exchange'];self.assertTrue(all(len(m['backends'])==2 for m in mail));self.assertTrue(all({b['port'] for b in m['backends']}=={m['port']} for m in mail))
+        root['balance']='leastconn';root['backends'].append(dict(host='192.0.2.16',port=443,weight=1,backup=False));checked,new=preview(self.manager,root,self.engine.snapshot()[1]);self.assertTrue(checked['ok'],checked['output'])
+        mail=[m for m in clean(new['raw'])[1] if m['protocol']!='exchange'];self.assertTrue(all(len(m['backends'])==2 for m in mail));self.assertTrue(all(m['balance']=='leastconn' for m in mail));self.assertTrue(all({b['port'] for b in m['backends']}=={m['port']} for m in mail))
+
+    def test_existing_smtps_to_plain_submission_preserves_backend_transport(self):
+        rows=self.rows();value=self.data('exchange',domain_bindings=rows,exchange_mail=[self.data('smtps',name='Existing mail',domain='',port=465,tls_mode='terminate',sni_routing=True,sni_domains=['other.example.test'],upstream_tls=False,upstream_verify=False,backends=[dict(host='192.0.2.15',port=587)])])
+        checked,draft=preview(self.manager,value,self.engine.snapshot()[1]);self.assertTrue(checked['ok'],checked['output']);mail=next(m for m in clean(draft['raw'])[1] if m['protocol']=='smtps');self.assertFalse(mail['upstream_tls']);self.assertEqual(587,mail['backends'][0]['port'])

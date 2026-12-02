@@ -38,17 +38,21 @@ def upload(engine,data):
     with tempfile.TemporaryDirectory(prefix='certificate-',dir=engine.state) as temporary:
         folder=Path(temporary);leaf=folder/'certificate.pem';private=folder/'key.pem'
         leaf.write_text('\n'.join(blocks)+'\n');private.write_text(key or certificate)
-        check=engine.command(['openssl','x509','-in',str(leaf),'-noout','-checkend','0'])
-        if check.returncode:raise ValueError('Сертификат повреждён или истёк.')
-        start=engine.command(['openssl','x509','-in',str(leaf),'-noout','-startdate']).stdout.decode().strip().partition('=')[2]
-        if not start or ssl.cert_time_to_seconds(start)>time.time():raise ValueError('Срок действия сертификата ещё не начался.')
-        public=engine.command(['openssl','x509','-in',str(leaf),'-pubkey','-noout'])
         # stdin carries only the password; private key material is in a mode-0700 temporary directory.
         import subprocess
         decrypted=subprocess.run(['openssl','pkey','-in',str(private),'-passin','stdin'],input=(password+'\n').encode(),capture_output=True,timeout=15,check=False)
         if decrypted.returncode:raise ValueError('Приватный ключ не читается. Проверьте файл KEY и его пароль.')
         private.write_bytes(decrypted.stdout)
         key_public=engine.command(['openssl','pkey','-in',str(private),'-pubout'])
+        if data.get('separate_files') is True:
+            from .chain import order_files
+            blocks=order_files(engine,folder,blocks,key_public.stdout)
+            leaf.write_text('\n'.join(blocks)+'\n')
+        check=engine.command(['openssl','x509','-in',str(leaf),'-noout','-checkend','0'])
+        if check.returncode:raise ValueError('Сертификат повреждён или истёк.')
+        start=engine.command(['openssl','x509','-in',str(leaf),'-noout','-startdate']).stdout.decode().strip().partition('=')[2]
+        if not start or ssl.cert_time_to_seconds(start)>time.time():raise ValueError('Срок действия сертификата ещё не начался.')
+        public=engine.command(['openssl','x509','-in',str(leaf),'-pubkey','-noout'])
         if public.returncode or key_public.returncode or public.stdout.strip()!=key_public.stdout.strip():raise ValueError('Сертификат и приватный ключ не подходят друг к другу.')
         # Validate every supplied chain block, not just the leaf.
         for block in blocks:

@@ -202,3 +202,8 @@ Version 0.16 preserves isolated complex pools and original TLS dependencies (`cr
 ### 0.31: domain-based publication
 
 New TLS web and Exchange publishing follows Listener → domain/certificate/protocol table → ACLs → Backend. Each domain row explicitly selects its certificate and protocols; one HTTPS row is primary for the publication. Existing shared-listener default certificates are preserved. Exchange uses eight standard web-service checkboxes: unchecked paths return 403. Backend naming has one field; upstream certificate verification and SNI default to off, with an always-visible disabled SNI input until enabled. Existing imported ACL editors retain complex source rules. Cards show plain inline domains and inline listener names, with no internal separator lines. See the [Russian guide](docs/publication-domains.ru.md).
+
+
+### 0.32: simpler Exchange and certificate forms
+
+HTTPS listener selection is automatic. New Exchange mail services inherit servers and balancing from the main backend while existing custom pools and transports are preserved. Certificate upload shows PEM, PFX/P12 or multiple separate files with contextual password fields, using the same component in publishing and resource maintenance. Cards show semantic health and service checks with external ports and destinations. Gateway publishing no longer offers portal page choices. See the [Russian RDS template guide](docs/rds-templates.ru.md).

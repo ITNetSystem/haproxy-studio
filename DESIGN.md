@@ -149,3 +149,7 @@ Exchange authoring uses protocol-specific sections: domains, DAG nodes and main 
 ## Domain-based publishing (0.31)
 
 Authoring order is Listener, explicit domain/certificate/protocol membership, standard Exchange ACL checkboxes, then Backend. Domain rows use one primary radio, scoped certificate selectors and protocol checkboxes, with upload retained nearby. Shared listener inventories must never define publication membership or search terms. The mobile table becomes labeled stacked rows without clipping. Exchange exposes eight standard paths; unchecked means deny403. Retained custom route settings remain intact. Backend has one name field, server rows and inline TLS/verification/SNI controls, with a disabled SNI name input when off. Cards have no internal separator rules or URL links. Imported complex ACLs retain their existing safe editor.
+
+## Simplified transport controls (0.32)
+
+Listener IP/port is the only new-publication listener selector. New mail services inherit backend membership and balancing; retained custom pools are described without silently replacing them. Non-SNI fallback is an explained compatibility disclosure, not a primary checkbox. Certificate upload progressively reveals format-specific inputs and password fields, with a single multi-file control for separate leaf/key/chain files. Service availability uses semantic OK/unavailable/partial states, and checks describe named protocols, external ports and destinations rather than raw runtime codes. Wizard copy uses the available content width.

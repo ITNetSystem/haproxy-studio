@@ -66,6 +66,7 @@ def mail_rows(manager, data, mail, old):
             if row.get('exchange_inherit_pool'):
                 port=row['backends'][0]['port']
                 row['backends']=[dict(b,port=port) for b in data['backends']]
+                row['balance']=data.get('balance','roundrobin')
             row['enabled']=bool(domains) and data.get('enabled',True)
             if not domains:continue
             row['sni_domains']=domains if kind in ('imaps','smtps') else []
@@ -74,7 +75,8 @@ def mail_rows(manager, data, mail, old):
             row['domain']=''
             row['certificate']=certs[0] if certs and kind in ('imaps','smtps') else ''
             row['certificates']=certs if kind in ('imaps','smtps') else []
-            row['upstream_tls']=kind in ('imaps','smtps') and row['tls_mode']=='terminate'
+            if kind not in ('imaps','smtps') or row['tls_mode']!='terminate':row['upstream_tls']=False
+            else:row.setdefault('upstream_tls',True)
     return rows
 
 def reconcile(manager, raw, existing, model):

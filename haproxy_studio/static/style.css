@@ -47,3 +47,9 @@ select{font:inherit;min-height:44px;border:1px solid var(--line);border-radius:8
 @media(max-width:900px){.domain-section .table-scroll .domain-table{min-width:0;width:100%}.domain-table tbody,.domain-table tr,.domain-table td{min-width:0;max-width:100%;width:100%;box-sizing:border-box}.domain-table td{padding:6px 0}.domain-protocols{flex-wrap:wrap}.domain-protocols label{white-space:nowrap}.domain-table td:first-child{width:auto}}
 
 .domain-table input[type=radio]{accent-color:var(--accent)}
+
+.wizard-form p,.wizard-form .field-help,.wizard-form .small{max-width:none}.wizard-form .upload-details{width:100%}.service-check{padding:8px 0}.service-check .badge{margin-left:8px}.service-check p{margin:4px 0}
+
+.service-card .badge.caution,.service-check .badge.caution{background:#fff4dd;color:#755413}.service-check-list details{font-size:12px}.service-check-list>div+div{margin-top:4px}
+
+.service-check p{max-width:none}

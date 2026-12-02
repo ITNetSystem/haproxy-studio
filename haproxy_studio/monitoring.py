@@ -16,10 +16,17 @@ def annotate(rows,sections,models):
     labels=identities(models)
     readable={section['name']:section['display_name'] for section in sections if section.get('display_name') and section['display_name']!=section['name']}
     servers={(section['name'],server['name']):server['address'] for section in sections for server in section.get('servers',[])}
+    check_labels={}
+    for m in models:
+        check_labels.setdefault(backend_name(m),[]).append((m.get('import_settings',{}).get('health_path') or m.get('protocol','http'),m.get('port','')))
+        for r in m.get('routes',[]):
+            if r['action']=='backend':check_labels.setdefault(backend_name(m,r),[]).append((r['path'],m.get('port','')))
     for row in rows:
         key=(row['pxname'],row['svname'])
         name,path=labels.get(row['pxname'],(readable.get(row['pxname'],row['svname']),''))
         row.update(display_name=name,server_address=servers.get(key,''),route_path=path)
+        choices=check_labels.get(row['pxname'],[])
+        if choices:row.update(service_label=', '.join(dict.fromkeys(v[0] for v in choices)),external_port=', '.join(str(v) for v in dict.fromkeys(v[1] for v in choices)))
     return rows
 
 def pool_status(rows):
