@@ -552,7 +552,33 @@ class ServiceManager:
             scoped_notes=[]
             if scoped_certificates:
                 from .publication_tls import select as select_publication_tls
-                staged,assignments,scoped_notes=select_publication_tls(self,raw,existing,scoped_certificates)
+                selection_raw=raw;selection_model=existing
+                if existing:
+                    prepared=self.normalize(data,identifier)
+                    if set(prepared['domains'])!=set(existing.get('domains',[])):
+                        # Validate the joint name/certificate intent before rendering a draft ACL.
+                        if not isinstance(scoped_certificates,list) or not 1<=len(scoped_certificates)<=32:raise ValueError('Некорректный выбор сертификатов публикации.')
+                        seen=set()
+                        for row in scoped_certificates:
+                            if not isinstance(row,dict) or row.get('domain') not in prepared['domains'] or row['domain'] in seen:raise ValueError('Изменение сертификата относится к неизвестному или повторяющемуся домену.')
+                            names=row.get('certificates')
+                            if not isinstance(names,list) or not 1<=len(names)<=4:raise ValueError('Выберите сертификат домена.')
+                            for name in names:self.certificate_path(name)
+                            self.certificate_check(dict(certificate=names[0],certificates=names,domains=[row['domain']]))
+                            seen.add(row['domain'])
+                        if prepared.get('import_pool'):
+                            prepared['certificates']=list(dict.fromkeys(prepared.get('certificates',[])+[n for r in scoped_certificates if isinstance(r,dict) for n in r.get('certificates',[])]))
+                        else:
+                            from .registry import ownership
+                            from .service_tls import Resolver
+                            saved={r['domain']:r['certificates'] for r in ownership([existing],Resolver(self.engine,raw))[existing['id']]}
+                            saved.update({r['domain']:r['certificates'] for r in scoped_certificates if isinstance(r,dict)})
+                            prepared['certificate_assignments']=[dict(domain=d,certificates=saved[d]) for d in prepared['domains'] if saved.get(d)]
+                            prepared['certificates']=list(dict.fromkeys(prepared.get('certificates',[])+[n for r in prepared['certificate_assignments'] for n in r['certificates']]))
+                        staged_models=[prepared if m['id']==identifier else m for m in models]
+                        selection_raw,_=self.render(base,staged_models,probe=False)
+                        selection_model=next(m for m in clean(selection_raw)[1] if m['id']==identifier)
+                staged,assignments,scoped_notes=select_publication_tls(self,selection_raw,selection_model,scoped_certificates)
                 base,models=clean(staged)
                 updated=next(m for m in models if m['id']==identifier)
                 data.update(certificate=updated['certificate'],certificates=updated.get('certificates',[]),certificate_assignments=assignments)

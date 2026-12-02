@@ -31,6 +31,10 @@ class AdministrationTests(ServicesFixture):
         accounts.manage(admin['id'],dict(action='delete',id=viewer['id'],confirm=True));self.assertIsNone(accounts.get(viewer['id']))
         app.reset_password();new=(self.engine.state/'initial-password').read_text().strip();self.assertIsNotNone(accounts.authenticate('admin',new));self.assertIsNone(accounts.authenticate('admin',password))
         self.assertIsNotNone(Accounts(self.engine.state).authenticate('admin',new))
+    def test_eight_character_passwords_for_create_reset_and_change(self):
+        app=Application(self.settings);accounts=app.accounts;admin=accounts.list()[0];viewer=accounts.manage(admin['id'],dict(username='eight',password='Eight123',role='viewer'));self.assertIsNotNone(accounts.authenticate('eight','Eight123'));accounts.change_password(viewer['id'],'Eight123','NewPass8','NewPass8');self.assertIsNotNone(accounts.authenticate('eight','NewPass8'));accounts.manage(admin['id'],dict(action='update',id=viewer['id'],password='Reset123'));self.assertIsNotNone(accounts.authenticate('eight','Reset123'))
+        with self.assertRaisesRegex(ValueError,'8'):accounts.manage(admin['id'],dict(username='short',password='Short77',role='viewer'))
+
     def test_http_viewer_permissions_and_session_revocation(self):
         app=Application(self.settings);admin=app.accounts.list()[0];app.accounts.manage(admin['id'],dict(username='reader',password='a secure password'))
         server=ThreadingHTTPServer(('127.0.0.1',0),app.handler());thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()

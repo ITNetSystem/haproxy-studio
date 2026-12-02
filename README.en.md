@@ -1,5 +1,9 @@
 # HAProxy Studio
 
+## Search and name editing in 0.34
+
+Service search now covers both managed and manual publications using their own names, DNS names, server IPs and public ports. Each result explains the match; shared certificate files and legacy backend names are excluded. Newly added DNS names immediately show matching certificate checkboxes, and name/certificate changes are validated together. DNS fields are multiline, including third-level names. Passwords require at least eight characters.
+
 
 ## Service recognition in 0.14
 

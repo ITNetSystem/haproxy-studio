@@ -41,3 +41,20 @@ class RegistryTests(ServicesFixture):
 
     def test_non_sni_tls_keeps_its_explicit_certificate_not_entire_inventory(self):
         registry,c=self.install(self.data('smtps',tls_mode='terminate',domain='',redirect=False));m=c['services'][0];rows=c['service_bindings'][m['id']];self.assertEqual('',rows[0]['domain']);self.assertEqual(['leaf.pem'],rows[0]['certificates']);(self.certs/'new.pem').write_bytes((self.certs/'leaf.pem').read_bytes());m['set_certificates']=[dict(domain='',certificates=['new.pem'])];checked,draft=self.preview(m);self.assertTrue(checked['ok'],checked['output']);self.assertEqual(['new.pem'],clean(draft['raw'])[1][0]['certificate_assignments'][0]['certificates'])
+
+    def test_adding_a_name_and_certificate_in_one_imported_exchange_edit(self):
+        import subprocess
+        from test_exchange_groups import ExchangeGroupTests
+        from haproxy_studio.importer import Importer
+        from haproxy_studio.exchange_groups import preview as group_preview
+        new_domain='new.child.example.test';key=self.root/'new.key';file=self.certs/'new.pem'
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',str(key),'-out',str(file),'-days','2','-subj','/CN='+new_domain,'-addext','subjectAltName=DNS:'+new_domain],check=True,capture_output=True);file.write_bytes(file.read_bytes()+key.read_bytes())
+        self.config.write_bytes(ExchangeGroupTests.source(self).replace(b'bind 127.0.0.1:18080',('bind 127.0.0.1:18443 ssl crt '+str(self.certs/'leaf.pem')).encode()));importer=Importer(self.manager);scan=importer.scan(dict(revision=self.engine.snapshot()[1]));_,draft=importer.preview(dict(revision=self.engine.snapshot()[1],fingerprint=scan['fingerprint'],selected=[r['id'] for r in scan['candidates']]));self.config.write_bytes(draft['raw']);c=self.manager.catalog()
+        for model in c['services']:model['aliases']=[new_domain];model['set_certificates']=[dict(domain=new_domain,certificates=['new.pem'])]
+        checked,new=group_preview(self.manager,dict(id=c['exchange_groups'][0]['id'],revision=c['revision'],services=c['services']));self.assertTrue(checked['ok'],checked['output']);models=clean(new['raw'])[1];self.assertTrue(all(new_domain in m['domains'] for m in models));self.assertTrue(all(any(r['domain']==new_domain and r['certificates']==['new.pem'] for r in m['certificate_assignments']) for m in models));self.assertIn(('crt '+str(file)).encode(),new['raw'])
+
+    def test_native_tls_adds_name_and_certificate_together_without_registry_mutation(self):
+        registry,c=self.install();(self.certs/'new.pem').write_bytes((self.certs/'leaf.pem').read_bytes());m=c['services'][0];m['aliases']=['other.example.test'];m['set_certificates']=[dict(domain='other.example.test',certificates=['new.pem'])]
+        checked,draft=self.preview(m);self.assertTrue(checked['ok'],checked['output']);updated=clean(draft['raw'])[1][0];self.assertIn('other.example.test',updated['domains']);self.assertIn(dict(domain='other.example.test',certificates=['new.pem']),updated['certificate_assignments']);self.assertEqual(c['revision'],registry.revision())
+        for changes in ['invalid',[dict(domain='foreign.example.test',certificates=['new.pem'])],[dict(domain='other.example.test',certificates='new.pem')]]:
+            with self.subTest(changes=changes),self.assertRaises(ValueError):self.preview(dict(m,set_certificates=changes))

@@ -14,8 +14,8 @@ import time
 ROLES = ('admin', 'viewer')
 
 def password_record(password):
-    if not isinstance(password,str) or not 12<=len(password)<=1024:
-        raise ValueError('Новый пароль должен содержать от 12 до 1024 символов.')
+    if not isinstance(password,str) or not 8<=len(password)<=1024:
+        raise ValueError('Новый пароль должен содержать от 8 до 1024 символов.')
     salt=secrets.token_bytes(16)
     return dict(salt=salt.hex(),digest=hashlib.pbkdf2_hmac('sha256',password.encode(),salt,310000).hex(),iterations=310000)
 
