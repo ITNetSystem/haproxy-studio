@@ -1,5 +1,9 @@
 # HAProxy Studio
 
+## Consistent editing steps in 0.36
+
+Imported Exchange uses the same three editing steps as other services: name/type, publication settings, and review. Renaming a card preserves ACL and backend identifiers. Back/continue transitions retain entered values. The previous compatibility section is now called Additional settings and keeps its existing advanced options.
+
 ## Consistent imported Exchange editor in 0.35
 
 Imported Exchange now follows the new-publication layout: listener, domain/certificate/service table, web services, mail and backends. Original ACL restrictions, separate pools and health checks remain intact. Existing shared listeners are shown read-only. Certificate selection uses the same OpenSSL-backed coverage result as the TLS report; missing metadata is reported as unknown rather than a definite mismatch.

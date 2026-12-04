@@ -205,6 +205,10 @@ class ServiceManager:
         certificate=data.get('certificate','') if mode=='terminate' else ''
         if mode=='terminate' and not data.get('import_pool'):self.certificate_path(certificate)
         model=dict(id=identifier,name=name.strip(),protocol=protocol,enabled=data.get('enabled',True) is True,port=number(data.get('port',preset[1]),'Внешний порт'),bind_address=public,domain=domain,path=path,tls_mode=mode,certificate=certificate,backends=servers,balance=balance,allowed_ips=' '.join(networks),health=health,health_path=health_path,upstream_tls=upstream_tls,upstream_verify=data.get('upstream_verify',True) is True,upstream_name=upstream_name,host_override=host_override,redirect=http and mode=='terminate' and data.get('redirect',True) is True,http_port=number(data.get('http_port',80),'Порт HTTP'),strip_prefix=http and path!='/' and data.get('strip_prefix',False) is True,hsts=http and mode=='terminate' and data.get('hsts',False) is True,timeout=number(data.get('timeout',3600),'Таймаут',5,86400),check_interval=number(data.get('check_interval',5),'Интервал проверок',1,300),maxconn=number(data.get('maxconn',0),'Лимит на сервер',0,100000),proxy_protocol=data.get('proxy_protocol',False) is True)
+        if 'exchange_label' in data:
+            label=data['exchange_label']
+            if not isinstance(label,str) or not 1<=len(label.strip())<=80 or any(ord(c)<32 for c in label):raise ValueError('Название Exchange: от 1 до 80 символов без переносов строк.')
+            model['exchange_label']=label.strip()
         if protocol in ('rdgateway','rdweb'):
             if upstream_tls or model['proxy_protocol'] or health not in ('none','tcp'):raise ValueError('RD Gateway / RD Web: используйте TCP-проверку без дополнительного TLS и PROXY protocol до Windows.')
         if protocol=='rds':
@@ -622,7 +626,7 @@ class ServiceManager:
                     taken={p for text in [base]+[decode(f.read_bytes()) for f in self.engine.config_files()[1:]] for p in re.findall(r'(?m)^\s*acl\s+(\S+)',text)}|{m['acl_prefix'] for m in models if m.get('acl_prefix')}
                     data['acl_prefix']=allocate_acl(data,taken)
             if existing and existing.get('import_pool'):
-                allowed={'import_paths','service_type_override','import_domain_template','name','domain','aliases','domains','sni_domains','enabled','id','update_public_url'}
+                allowed={'exchange_label','import_paths','service_type_override','import_domain_template','name','domain','aliases','domains','sni_domains','enabled','id','update_public_url'}
                 if scoped_certificates:allowed.update({'certificate_assignments','certificate','certificates'})
                 for key,value in data.items():
                     if key=='backends':

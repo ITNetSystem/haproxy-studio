@@ -48,6 +48,9 @@ def groups(models,base,settings):
         ordered=sorted(entries,key=lambda pair:((SERVICES.split('|').index(pair[1]) if pair[1] in SERVICES.split('|') else 99),pair[0]['id']))
         ids=[m['id'] for m,_ in ordered];tenant=identity(entries[0][0])[0]
         result.append(dict(id='exchange-'+hashlib.sha256('\0'.join(sorted(ids)).encode()).hexdigest()[:16],name='Exchange — '+(tenant.upper() if tenant else sorted(domains)[0]),members=ids,roles={m['id']:role or m['name'] for m,role in ordered},domains=sorted({d for m,_ in entries for d in m.get('domains',[])}),tls_mode=key[3],frontend=key[0],port=entries[0][0]['port'],enabled=all(m['enabled'] for m,_ in entries),mixed_enabled=len({m['enabled'] for m,_ in entries})>1))
+    for group in result:
+        labels={m.get('exchange_label') for m in models if m['id'] in group['members'] and m.get('exchange_label')}
+        if len(labels)==1:group['name']=next(iter(labels))
     from .exchange_mail import attach
     from .acl_import import pool_servers
     actual={}
@@ -80,6 +83,12 @@ def preview(manager,value):
     if action=='upsert':
         if not isinstance(submitted,list) or any(not isinstance(m,dict) or not isinstance(m.get('id'),str) for m in submitted) or len(submitted)!=len(group['members']) or {m.get('id') for m in submitted}!=set(group['members']):raise ValueError('Состав служб Exchange изменился. Передайте все службы группы без повторов.')
         patches={m['id']:copy.deepcopy(m) for m in submitted}
+        if 'name' in value:
+            label=value['name']
+            if not isinstance(label,str) or not 1<=len(label.strip())<=80 or any(ord(c)<32 for c in label):raise ValueError('Название Exchange: от 1 до 80 символов без переносов строк.')
+            if label.strip()!=group['name']:
+                for identifier in group['web_members']:patches[identifier]['exchange_label']=label.strip()
+            group['name']=label.strip()
     else:patches={m['id']:dict(m,enabled=action=='enable') for m in models if m['id'] in group['members']}
     # Reject contradictory edits to one shared pool before preparing any change.
     edits={}

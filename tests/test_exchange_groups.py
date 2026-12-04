@@ -67,3 +67,12 @@ class ExchangeGroupTests(ServicesFixture):
         with patch.object(self.engine,'validate',return_value=dict(ok=False,output='native validation failed')) as validate:
             checked,draft=preview(self.manager,self.request(c))
         self.assertFalse(checked['ok']);self.assertEqual(1,validate.call_count);self.assertEqual(before,self.config.read_bytes())
+
+    def test_group_display_name_can_change_without_renaming_pools_or_routes(self):
+        from haproxy_studio.importer import Importer
+        self.config.write_bytes(self.source());importer=Importer(self.manager);revision=self.engine.snapshot()[1];scan=importer.scan(dict(revision=revision));_,draft=importer.preview(dict(revision=revision,fingerprint=scan['fingerprint'],selected=[r['id'] for r in scan['candidates']]));self.config.write_bytes(draft['raw']);catalog=self.manager.catalog();group=catalog['exchange_groups'][0]
+        from haproxy_studio.exchange_groups import preview
+        checked,renamed=preview(self.manager,dict(id=group['id'],revision=catalog['revision'],name='Corporate Mail',services=catalog['services']));self.assertTrue(checked['ok'],checked['output']);self.assertIn('Corporate Mail',checked['diff']);self.assertIn('Corporate Mail',checked['summary'][0]);before=clean(draft['raw']);after=clean(renamed['raw']);self.assertEqual(before[0],after[0]);self.assertEqual({m['import_pool'] for m in before[1]},{m['import_pool'] for m in after[1]});self.assertEqual([m['domains'] for m in before[1]],[m['domains'] for m in after[1]]);self.assertEqual(draft['raw'],self.config.read_bytes());self.config.write_bytes(renamed['raw']);self.assertEqual('Corporate Mail',self.manager.catalog()['exchange_groups'][0]['name'])
+        for name in ['', 'x'*81, 'bad\nname', []]:
+            current=self.manager.catalog()
+            with self.subTest(name=name),self.assertRaises(ValueError):preview(self.manager,dict(id=group['id'],revision=current['revision'],name=name,services=current['services']))
