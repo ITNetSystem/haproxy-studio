@@ -22,13 +22,15 @@ def discover(raw,rows=(),source_spans=(),settings=None):
             servers=target.get('servers',[])
             infrastructure=len(servers)==1 and any(server['address']==(('['+b['host']+']') if ':' in b['host'] else b['host'])+':'+str(b['lo']) for server in servers for s in parsed if s['mode']=='http' for b in s['binds'] if b['tls'] and b['host'] in ('127.0.0.1','::1'))
             used=[r for r in rows if r.get('pxname')==name and r.get('svname') not in ('FRONTEND','BACKEND')]
+            # A default route has no domain condition. ACLs used by other pools
+            # on this listener must never become names owned by its fallback.
             domains=[]
             try:
                 for _,tokens in active(front):
                     if tokens[0]=='acl' and len(tokens)>3 and ('hdr(host)' in tokens[2] or 'ssl_sni' in tokens[2] or 'ssl_fc_sni' in tokens[2]):
-                        if len(parts)<3 or tokens[1] in parts[2:]:domains += [d for d in tokens[3:] if re.fullmatch(r'[a-zA-Z0-9*-]+(?:\.[a-zA-Z0-9*-]+)+',d)]
+                        if len(parts)>3 and parts[2]=='if' and tokens[1] in parts[3:]:domains += [d for d in tokens[3:] if re.fullmatch(r'[a-zA-Z0-9*-]+(?:\.[a-zA-Z0-9*-]+)+',d)]
             except Unsupported:pass
-            if any(t in parts for t in ('ssl_fc_sni','req.ssl_sni','req_ssl_sni')):
+            if len(parts)>3 and parts[2]=='if' and any(t in parts for t in ('ssl_fc_sni','req.ssl_sni','req_ssl_sni')):
                 domains += [t for t in parts if re.fullmatch(r'[a-zA-Z0-9*-]+(?:\.[a-zA-Z0-9*-]+)+',t) and t not in ('req.ssl_sni',)]
             issue=''
             if not any(b['tls'] for b in front['binds']) and ('ssl_fc_sni' in parts or any('ssl_fc_sni' in line and any(t in line.split() for t in parts[3:]) for _,line in front['lines'] if line.lstrip().startswith('acl '))):
@@ -48,7 +50,10 @@ def discover(raw,rows=(),source_spans=(),settings=None):
             classification=classify(dict(id='0'*16,name=name,backend_name=name,protocol=('https' if tls else 'http') if mode=='http' else ('tls' if encrypted else 'tcp'),port=port,tls_mode='terminate' if tls else 'passthrough' if encrypted and mode=='tcp' else 'plain',import_acl=dict(frontend=front['name'],slots=[dict(terms=[dict(tests=[t for t in parts[3:] if t not in ('or','||')])])]),backends=servers_for_type),parsed,settings)
             exchange=classification['id']=='exchange' or bool(re.fullmatch(r'/(?:owa|autodiscover|mapi|microsoft-server-activesync|ews|rpc|ecp|oab)/healthcheck\.htm',health_path,re.I))
             identifier=hashlib.sha256((front['name']+'\0'+name).encode()).hexdigest()[:16]
-            if any(x['id']==identifier for x in result):continue
+            previous=next((x for x in result if x['id']==identifier),None)
+            if previous is not None:
+                previous['domains']=list(dict.fromkeys(previous['domains']+domains))
+                continue
             line=original_named.get(name,target).get('line');source_name=None
             for start,end,source in source_spans:
                 if line and start<=line<=end:source_name=source;line=line-start+1;break

@@ -87,3 +87,18 @@ class ExchangeMailTests(ServicesFixture):
         for value in (None,[],dict(self.data('exchange'),exchange_mail=[{}])):
             with self.subTest(value=type(value)):
                 with self.assertRaises(ValueError):preview(self.manager,value,self.engine.snapshot()[1])
+
+    def test_manual_fallback_does_not_inherit_other_exchange_domain_acls(self):
+        from haproxy_studio.discovery import discover
+        from haproxy_studio.exchange_mail import attach_inventory
+        ev=self.manager.normalize(self.data('exchange',name='Exchange EV',domain='other.example.test',backends=[dict(host='192.0.2.99',port=443)]),'e'*16)
+        pmir=self.manager.normalize(self.data('exchange',name='Exchange PMIR'),'a'*16)
+        source=b'global\ndefaults\n mode tcp\nfrontend mail_smtp_587\n bind :587\n mode tcp\n acl pmir ssl_fc_sni -i app.example.test\n acl vcs ssl_fc_sni -i vcs.example.test\n use_backend pmir_pool if pmir\n use_backend vcs_pool if vcs\n default_backend ev_pool\nbackend ev_pool\n mode tcp\n server ev1 192.0.2.99:587\nbackend pmir_pool\n mode tcp\n server pmir1 192.0.2.15:587\nbackend vcs_pool\n mode tcp\n server vcs1 192.0.2.44:587\n'
+        self.config.write_bytes(source);before=self.config.read_bytes();items=discover(source,settings=self.settings);fallback=next(m for m in items if m['backend']=='ev_pool');self.assertEqual([],fallback['domains']);self.assertEqual(['app.example.test'],next(m for m in items if m['backend']=='pmir_pool')['domains'])
+        farms=groups([ev,pmir],'',self.settings);attach_inventory(farms,items,[ev,pmir]);ev_group=next(g for g in farms if g['native']==ev['id']);self.assertEqual([fallback],ev_group['retained_mail']);self.assertNotIn('app.example.test',{d for m in ev_group['retained_mail'] for d in m['domains']});self.assertEqual(before,self.config.read_bytes())
+        compiled,_=self.manager.render(source.decode(),[ev,pmir],probe=False);self.config.write_bytes(compiled);catalog=self.manager.catalog();card=next(g for g in catalog['exchange_groups'] if g.get('native')==ev['id']);self.assertEqual(['other.example.test'],card['domains']);self.assertEqual([],card['retained_mail'][0]['domains']);self.assertEqual(compiled,self.config.read_bytes())
+
+    def test_manual_shared_pool_collects_only_its_positive_route_domains(self):
+        from haproxy_studio.discovery import discover
+        source=b'global\ndefaults\n mode tcp\nfrontend mail\n bind :587\n mode tcp\n acl a ssl_fc_sni -i app.example.test\n acl b ssl_fc_sni -i other.example.test\n acl foreign ssl_fc_sni -i foreign.example.test\n default_backend shared\n use_backend shared if a\n use_backend shared if b\n use_backend denied unless foreign\nbackend shared\n mode tcp\n server one 192.0.2.15:587\nbackend denied\n mode tcp\n server two 192.0.2.99:587\n'
+        items=discover(source,settings=self.settings);self.assertEqual({'app.example.test','other.example.test'},set(next(m for m in items if m['backend']=='shared')['domains']));self.assertEqual([],next(m for m in items if m['backend']=='denied')['domains'])

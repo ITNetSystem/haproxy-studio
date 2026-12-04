@@ -1,5 +1,9 @@
 # HAProxy Studio
 
+## Manual fallback domain fix in 0.34.1
+
+A manual default backend no longer inherits domain ACLs belonging to other pools on its shared listener. Grouping a fallback mail pool into Exchange by server addresses therefore does not add other tenants’ names to its card or search index. This changes discovery only; HAProxy routing remains unchanged and no re-import is required.
+
 ## Search and name editing in 0.34
 
 Service search now covers both managed and manual publications using their own names, DNS names, server IPs and public ports. Each result explains the match; shared certificate files and legacy backend names are excluded. Newly added DNS names immediately show matching certificate checkboxes, and name/certificate changes are validated together. DNS fields are multiline, including third-level names. Passwords require at least eight characters.
