@@ -289,6 +289,11 @@ class ServiceManager:
         from .service_tls import Resolver
         certificates=self.engine.certificates()['certificates']
         tls=Resolver(self.engine,inventory_raw,certificates)
+        # Share the same OpenSSL-backed verdict with the certificate picker.
+        names={d for m in models for d in m.get('domains',[])}
+        for cert in certificates:
+            public=tls.certificate(self.certificate_path(cert['name']))
+            cert['coverage']={domain:tls.covers(public,domain) for domain in sorted(names)}
         service_tls={m['id']:tls.model(m) for m in models}
         discovered_tls={item['id']:tls.discovered(item) for item in discovered}
         from .registry import ownership

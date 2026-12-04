@@ -81,3 +81,8 @@ class ServiceTLSTests(ServicesFixture):
         resolver=Resolver(self.engine,self.source('crt '+str(self.certs/'leaf.pem')))
         report=resolver.discovered(dict(frontend='legacy',ports=[18443],domains=['app.example.test'],classification=dict(id='https')))
         self.assertEqual('terminate',report['mode']);self.assertEqual('leaf.pem',report['rows'][0]['certificates'][0]['name'])
+
+    def test_catalog_picker_and_tls_report_share_wildcard_coverage(self):
+        file=self.create_certificate('wild',['*.example.test','example.test']);raw=self.source('crt '+str(file));self.config.write_bytes(raw)
+        checked,draft=self.preview(self.data(port=18443,bind_address='127.0.0.1',domain='mail.example.test',aliases=['autodiscover.example.test'],certificate='wild.pem',redirect=False));self.assertTrue(checked['ok'],checked['output']);self.config.write_bytes(draft['raw']);catalog=self.manager.catalog();cert=next(c for c in catalog['certificates'] if c['name']=='wild.pem')
+        self.assertTrue(cert['coverage']['mail.example.test']);self.assertTrue(cert['coverage']['autodiscover.example.test']);self.assertTrue(all(r['status']=='ok' for r in catalog['service_tls'][catalog['services'][0]['id']]['rows']));resolver=Resolver(self.engine,self.config.read_bytes(),catalog['certificates']);self.assertFalse(resolver.covers(resolver.certificate(file),'deep.mail.example.test'));self.assertNotIn('PRIVATE KEY',json.dumps(cert))
