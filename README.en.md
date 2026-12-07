@@ -1,5 +1,9 @@
 # HAProxy Studio
 
+## Remote-access templates in 0.36.1
+
+The broker-based RDP farm preset is hidden for new services; existing definitions and imports remain supported. RD Gateway remains available for mstsc over HTTPS. A single passthrough Gateway publication may also serve RD Web/HTML5 when the Windows roles share the same server and public name. Publishing the portal alone does not configure the Gateway role.
+
 ## Consistent editing steps in 0.36
 
 Imported Exchange uses the same three editing steps as other services: name/type, publication settings, and review. Renaming a card preserves ACL and backend identifiers. Back/continue transitions retain entered values. The previous compatibility section is now called Additional settings and keeps its existing advanced options.

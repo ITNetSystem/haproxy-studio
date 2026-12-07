@@ -69,3 +69,6 @@ class RdsTests(ServicesFixture):
                 except subprocess.TimeoutExpired:proxy.kill();proxy.wait()
             for server in servers:server.shutdown();server.server_close()
             for thread in threads:thread.join()
+
+    def test_legacy_template_remains_in_catalog_for_existing_rds(self):
+        checked,draft=self.preview(self.data('rds',name='Existing farm',port=13389));self.assertTrue(checked['ok'],checked['output']);self.config.write_bytes(draft['raw']);catalog=self.manager.catalog();presets={p['id']:p for p in catalog['presets']};self.assertFalse(presets['rds']['new_publication']);self.assertTrue(presets['rdgateway']['new_publication']);self.assertTrue(presets['rdwebproxy']['new_publication']);self.assertTrue(presets['rdp']['new_publication']);self.assertEqual(draft['raw'],self.config.read_bytes());model=next(m for m in catalog['services'] if m['protocol']=='rds');checked,again=self.preview(model);self.assertTrue(checked['ok'],checked['output']);self.assertEqual(draft['raw'],again['raw'])
