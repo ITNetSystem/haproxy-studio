@@ -153,10 +153,18 @@ def overview_servers(rows,sections,models,base,settings):
             for term in slot['terms']:
                 for test in term['tests']:
                     actual+=[('кроме ' if test.startswith('!') else '')+p for p in m.get('import_paths',{}).get(test.lstrip('!'),paths.get((m['import_acl']['frontend'],test.lstrip('!')),[]))]
-        label=', '.join(dict.fromkeys(actual)) or (group['roles'].get(m['id'],'') if group else '')
-        owners.setdefault(backend_name(m),[]).append((owner,name,label))
-        for r in m.get('routes',[]):
-            if r['action']=='backend':owners.setdefault(backend_name(m,r),[]).append((owner,name,r['path']))
+        role = group['roles'].get(m['id'], '') if group else ''
+        classification = m.get('classification', {}).get('id')
+        label = role or (classification if classification and classification != 'unknown' else m['protocol'])
+        path = ', '.join(dict.fromkeys(actual)) or role
+        domains = m.get('domains', [])
+        owners.setdefault(backend_name(m), []).append((owner, name, path, label, domains, m['port']))
+        for route in m.get('routes', []):
+            if route['action'] == 'backend':
+                path = route['path']
+                owners.setdefault(backend_name(m, route), []).append(
+                    (owner, name, path, path, domains, m['port'])
+                )
     usage=backend_usage(sections)
     buckets={}
     observed={(r['pxname'],r['svname']) for r in rows}
@@ -174,7 +182,11 @@ def overview_servers(rows,sections,models,base,settings):
         address=row.get('server_address','');state=usage.get(row['pxname'],'unmapped');key=(owner,address or (row['pxname'],row['svname']),state)
         entry=buckets.setdefault(key,dict(name=name,address=address,checks=[],scur='',status='',service_id=owner,usage=state))
         labels=list(dict.fromkeys(v[2] for v in choices if v[2]))
-        detail=dict(row);detail['path']=row.get('route_path') or ', '.join(labels) or 'Основной пул'
+        detail = dict(row, path=row.get('route_path') or ', '.join(labels) or 'Основной пул')
+        if choices:
+            detail['check_labels'] = list(dict.fromkeys(v[3] for v in choices))
+            detail['domains'] = list(dict.fromkeys(domain for v in choices for domain in v[4]))
+            detail['external_port'] = ', '.join(str(port) for port in dict.fromkeys(v[5] for v in choices))
         entry['checks'].append(detail)
     for entry in buckets.values():summarize_checks(entry)
     return list(buckets.values())

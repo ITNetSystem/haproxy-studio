@@ -30,3 +30,18 @@ class OverviewGroupingTests(ServicesFixture):
         self.config.write_bytes(test_exchange_groups.ExchangeGroupTests.source(None));value=dict(revision=self.engine.snapshot()[1]);report=Importer(self.manager).scan(value);checked,draft=Importer(self.manager).preview(dict(value,fingerprint=report['fingerprint'],selected=[c['id'] for c in report['candidates']]));self.assertTrue(checked['ok']);self.config.write_bytes(draft['raw']);models=clean(draft['raw'])[1];csv='# pxname,svname,status,scur,check_status\n'+''.join(m['import_pool']+',mail,UP,1,L7OK\n' for m in models)
         with patch.object(self.engine,'runtime',side_effect=lambda cmd:'Version: test\n' if cmd=='show info' else csv):result=self.engine.overview()
         self.assertEqual(1,len(result['server_groups']));group=result['server_groups'][0];self.assertEqual('Exchange — ACME',group['name']);self.assertEqual(8,group['scur']);self.assertEqual(8,len(group['checks']))
+        self.assertEqual({'owa', 'autodiscover', 'mapi', 'activesync', 'ews', 'rpc', 'ecp', 'oab'},
+                         {check['check_labels'][0] for check in group['checks']})
+
+    def test_mail_check_uses_detected_role_and_external_port(self):
+        from haproxy_studio.monitoring import overview_servers
+        exchange = self.manager.normalize(self.data('exchange'), 'a' * 16)
+        mail = self.manager.normalize(self.data('tls', port=465, tls_mode='passthrough',
+                                                exchange_parent=exchange['id'],
+                                                backends=[dict(host='192.0.2.15', port=587)]), 'b' * 16)
+        rows = [dict(pxname=backend_name(mail), svname='node1', service_label='tls',
+                     status='UP', server_address='192.0.2.15:587', scur='1')]
+        check = overview_servers(rows, [], [exchange, mail], '', self.settings)[0]['checks'][0]
+        self.assertEqual(['SMTPS'], check['check_labels'])
+        self.assertEqual('465', check['external_port'])
+        self.assertEqual('192.0.2.15:587', check['server_address'])
