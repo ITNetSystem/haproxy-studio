@@ -21,6 +21,29 @@ class OverviewUsageTests(ServicesFixture):
         return overview,m
     def test_two_servers_are_one_service_and_unused_pools_are_separate(self):
         d,m=self.sample();self.assertEqual(1,len(d['service_groups']));g=d['service_groups'][0];self.assertEqual(2,g['server_count']);self.assertEqual(2,len(g['servers']));self.assertEqual(14,len(g['checks']));self.assertEqual(14,g['scur']);self.assertEqual(2,len(d['unused_groups']));self.assertEqual(4,sum(len(g['checks']) for g in d['unused_groups']));self.assertEqual(18,len(d['rows']));self.assertEqual(0,len(d['unmapped_groups']))
+    def test_servers_with_multiple_ports_keep_every_service_check(self):
+        from haproxy_studio.monitoring import service_summary
+        destinations = []
+        for host in ('192.0.2.10', '[2001:db8::11]'):
+            for port in (993, 587, 443):
+                address = f'{host}:{port}'
+                status = 'DOWN' if port == 993 and host == '192.0.2.10' else 'UP'
+                check = dict(server_address=address, status=status, scur='1')
+                destinations.append(dict(name='Exchange', service_id='exchange', usage='active',
+                                         address=address, checks=[check]))
+        group = service_summary(destinations)['service_groups'][0]
+        self.assertEqual(2, group['server_count'])
+        self.assertEqual(6, group['scur'])
+        self.assertEqual(6, len(group['checks']))
+        first, second = group['servers']
+        self.assertEqual(('192.0.2.10', '2001:db8::11'), (first['host'], second['host']))
+        self.assertEqual([443, 587, 993], first['ports'])
+        self.assertEqual([443, 587, 993], second['ports'])
+        self.assertEqual('Частично доступен', first['status'])
+        self.assertEqual('UP', second['status'])
+        self.assertEqual({'192.0.2.10:443', '192.0.2.10:587', '192.0.2.10:993'},
+                         {check['server_address'] for check in first['checks']})
+
     def test_extra_file_reference_prevents_false_unused_classification(self):
         d,_=self.sample(extra=True);self.assertEqual(2,len(d['service_groups']));self.assertEqual(1,len(d['unused_groups']));self.assertEqual('unused_ort_mapi',d['unused_groups'][0]['name'])
     def test_dynamic_routes_do_not_hide_potentially_used_pools(self):

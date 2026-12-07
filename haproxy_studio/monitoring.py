@@ -1,4 +1,6 @@
 """Readable runtime identities and service health across independent route pools."""
+from ipaddress import ip_address
+
 from .naming import backend_name
 def identities(models):
     result={}
@@ -84,6 +86,22 @@ def summarize_checks(entry):
     return entry
 
 
+def destination_host_port(address):
+    """Split a configured server endpoint without guessing ports on bare IPv6."""
+    host, sep, port = address.rpartition(':')
+    if sep and port.isascii() and port.isdecimal():
+        if ':' not in host or (host.startswith('[') and host.endswith(']')):
+            return host.strip('[]'), int(port)
+    return address.strip('[]'), None
+
+
+def host_key(host):
+    try:
+        return str(ip_address(host))
+    except ValueError:
+        return host.lower().rstrip('.')
+
+
 def service_summary(destinations):
     """One service row; inactive and unmatched runtime pools remain inspectable."""
     buckets={}
@@ -93,10 +111,20 @@ def service_summary(destinations):
         entry=buckets.setdefault(key,dict(name=server['name'],service_id=server['service_id'],servers=[],checks=[],usage=usage))
         if usage=='unknown':entry['usage']='unknown'
         address=server['address']
-        existing=next((s for s in entry['servers'] if address and s['address']==address),None)
-        if existing is None:entry['servers'].append(dict(server,checks=list(server['checks'])))
+        host, port = destination_host_port(address)
+        key = host_key(host)
+        existing = next((node for node in entry['servers'] if key and host_key(node['host']) == key), None)
+        if existing is None:
+            entry['servers'].append(dict(server, host=host, ports=[] if port is None else [port],
+                                         checks=list(server['checks'])))
         else:
-            existing['checks']+=server['checks'];summarize_checks(existing)
+            if port is not None and port not in existing['ports']:
+                existing['ports'].append(port)
+                existing['ports'].sort()
+            if existing['address'] != address:
+                existing['address'] = existing['host']
+            existing['checks'].extend(server['checks'])
+            summarize_checks(existing)
         entry['checks']+=server['checks']
     result=dict(service_groups=[],unused_groups=[],unmapped_groups=[])
     for (category,_),entry in buckets.items():
