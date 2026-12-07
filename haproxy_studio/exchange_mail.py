@@ -58,7 +58,7 @@ def preview(manager,value,revision,action='upsert'):
         if not isinstance(row,dict):raise ValueError('Некорректная почтовая служба Exchange.')
         previous=old.get(row.get('id'))
         kind=mail_protocol(previous) if previous else row.get('protocol')
-        if kind not in ('imaps','smtps','imap','submission'):raise ValueError('Поддерживаются IMAPS, SMTPS, IMAP и SMTP Submission.')
+        if kind not in ('imaps','smtps','imap','submission'):raise ValueError('Поддерживаются IMAPS, SMTPS, IMAP и SMTP 587 / STARTTLS.')
         if previous and row.get('protocol')!=previous['protocol']:raise ValueError('Нельзя незаметно менять протокол существующей почтовой службы.')
         if row.get('id') and (row['id'] not in old or row['id'] in seen):raise ValueError('Почтовая служба не принадлежит этому Exchange или повторяется.')
         if row.get('id'):seen.add(row['id'])
@@ -72,7 +72,7 @@ def preview(manager,value,revision,action='upsert'):
     from .tls_selection import cleanup as cleanup_certificates
     candidate,cleanup_notes=cleanup_certificates(manager,raw,child.engine.raw)
     checked=engine.validate(candidate)
-    checked.update(changed=candidate!=raw,diff=''.join(difflib.unified_diff(mask(raw)[0].splitlines(True),mask(candidate)[0].splitlines(True),fromfile='До',tofile='Exchange: HTTPS и почта')),summary=['Exchange и почтовые службы применяются одной операцией.'],warnings=cleanup_notes+['Почтовые службы должны быть включены на Exchange. SNI применим к IMAPS/SMTPS; IMAP 143 и SMTP Submission 587 передаются с STARTTLS без расшифровки. Для разных организаций на 143/587 нужны отдельные IP/порты либо общий почтовый пул.'])
+    checked.update(changed=candidate!=raw,diff=''.join(difflib.unified_diff(mask(raw)[0].splitlines(True),mask(candidate)[0].splitlines(True),fromfile='До',tofile='Exchange: HTTPS и почта')),summary=['Exchange и почтовые службы применяются одной операцией.'],warnings=cleanup_notes+['Почтовые службы должны быть включены на Exchange. SNI применим к IMAPS и SMTPS. Для IMAP 143 и SMTP 587 обмен STARTTLS проходит до Exchange. Для разных организаций на 143/587 нужны отдельные IP/порты либо общий почтовый пул.'])
     return checked,dict(raw=candidate,revision=actual,reason='service:exchange-mail')
 
 def attach_inventory(groups,items,models):

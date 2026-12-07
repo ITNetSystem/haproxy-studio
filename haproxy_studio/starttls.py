@@ -135,7 +135,7 @@ def preview(manager,value):
         data['log_global']=any(p==['log','global'] for _,p in active(front))
         protocol='submission' if plan['port']==587 else 'imap'
         group=choose_group(farms,[],{s['host'] for s in row['servers']},addresses)
-        data.update(name=(group['name']+' — ' if group else '')+('Почта SMTP Submission' if protocol=='submission' else 'Почта IMAP'),protocol=protocol,bind_address=address.strip(),port=port,domain='',sni_domains=[],sni_routing=False,tls_mode='plain',certificate='',redirect=False,naming='readable',backend_name='be_'+slug(target.removeprefix('be_'))[:42]+'_starttls')
+        data.update(name=(group['name']+' — ' if group else '')+('Почта SMTP 587 / STARTTLS' if protocol=='submission' else 'Почта IMAP'),protocol=protocol,bind_address=address.strip(),port=port,domain='',sni_domains=[],sni_routing=False,tls_mode='plain',certificate='',redirect=False,naming='readable',backend_name='be_'+slug(target.removeprefix('be_'))[:42]+'_starttls')
         if group:data['exchange_parent']=group['web_members'][0]
         identifier=row['key']
         if any(m['id']==identifier for m in models):raise ValueError('Идентификатор службы уже существует.')

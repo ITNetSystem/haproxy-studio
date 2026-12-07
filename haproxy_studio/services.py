@@ -14,7 +14,7 @@ from .naming import backend_name
 
 PRESETS = {
     'exchange': ('Microsoft Exchange / Outlook',443,443,'http','terminate','OWA, Autodiscover, MAPI, ActiveSync, EWS, RPC, OAB и управляемый доступ к ECP.'),
-    'https': ('Сайт HTTPS',443,80,'http','terminate','Домен и сертификат на HAProxy. Сервер может работать по HTTP.'),
+    'https': ('Сайт HTTPS',443,80,'http','terminate','Домен и сертификат на HAProxy. Поддерживает обычные страницы и WebSocket (WSS). Сервер может работать по HTTP.'),
     'http': ('Сайт HTTP',80,80,'http','plain','Обычный сайт без TLS. Для публичного сайта лучше HTTPS.'),
     'websocket': ('WebSocket / веб-приложение',443,80,'http','terminate','HTTPS с поддержкой долгих WebSocket-соединений.'),
     'rdgateway': ('RD Gateway — RDP через HTTPS (443)',443,443,'tcp','passthrough','Подключение mstsc через Windows RD Gateway по TCP/443. Если RD Web и Gateway используют один сервер и имя, эта публикация передаёт также портал и HTML5. Сертификат на Windows; UDP/3391 настраивается отдельно.'),
@@ -24,8 +24,8 @@ PRESETS = {
     'rds': ('RDP — ферма RDS с брокером (3389)',3389,3389,'tcp','plain','Ферма рабочих столов RDS: вход через брокер или маршрутизация на Session Host по токену брокера. Шифрование и NLA остаются на Windows.'),
     'rdp': ('RDP — прямое подключение (3389)',3389,3389,'tcp','plain','Прозрачная передача RDP. Шифрование и учётные записи на Windows-сервере.'),
     'ssh': ('SSH',22,22,'tcp','plain','Прозрачная передача SSH. Выберите свободный внешний порт, например 2222.'),
-    'smtp': ('Почта SMTP / STARTTLS (25)',25,25,'tcp','plain','SMTP и STARTTLS проходят без изменения. Сертификат хранится на почтовом сервере.'),
-    'submission': ('Почта SMTP Submission / STARTTLS (587)',587,587,'tcp','plain','Передача SMTP submission и STARTTLS без расшифровки на HAProxy.'),
+    'smtp': ('Почта SMTP 25 / STARTTLS',25,25,'tcp','plain','Доставка почты между серверами. STARTTLS и сертификат обслуживает почтовый сервер.'),
+    'submission': ('Почта SMTP 587 / STARTTLS',587,587,'tcp','plain','Отправка почты из почтовых клиентов через SMTP. Авторизацию и STARTTLS обслуживает почтовый сервер.'),
     'smtps': ('Почта SMTPS (465)',465,465,'tcp','passthrough','TLS до почтового сервера или расшифровка сертификатом на HAProxy.'),
     'imap': ('Почта IMAP / STARTTLS (143)',143,143,'tcp','plain','IMAP и STARTTLS проходят без изменения. TLS и сертификат обслуживает почтовый сервер.'),
     'pop3': ('Почта POP3 / STARTTLS (110)',110,110,'tcp','plain','POP3 и переход на TLS передаются прозрачно почтовому серверу.'),
@@ -38,6 +38,8 @@ PRESETS = {
     'tcp': ('Другой TCP-сервис',8080,8080,'tcp','plain','Прозрачная передача произвольного TCP-протокола.'),
     'tls': ('Другой TLS-сервис',8443,443,'tcp','passthrough','Сквозной TLS или TLS-терминация на HAProxy.'),
 }
+
+EXISTING_ONLY_PRESETS = frozenset({'rdweb', 'rds', 'sieve', 'websocket'})
 
 BLOCK = re.compile(r'(?m)^[ \t]*# studio-begin ([a-f0-9]{16}) (\w+) ([a-f0-9]{64})\n(.*?)^[ \t]*# studio-end \1 \2\n?', re.S)
 TLSBASE = re.compile(r'(?m)^[ \t]*# studio-tls-base ([A-Za-z0-9_=-]+)\n([^\n]*\n?)')
@@ -304,7 +306,7 @@ class ServiceManager:
         service_bindings=ownership(models,tls)
         registry_info=dict(storage='configuration',stale=False)
         if getattr(self.engine,'registry',None):registry_info,service_bindings=self.engine.registry.inspect(raw,revision,service_bindings)
-        return dict(registry=registry_info,service_bindings=service_bindings,service_tls=service_tls,discovered_tls=discovered_tls,starttls_frontends=starttls_frontends,exchange_groups=grouped_exchange,diagnostic=diagnostic,discovered_services=discovered,studio=dict(bind=self.engine.settings['bind'],port=self.engine.settings['port'],base_path=self.engine.settings['base_path'],public_url=self.engine.settings['public_url']),service_status=statuses,route_runtime=route_runtime,runtime=runtime,services=models,revision=revision,read_only=self.engine.settings['read_only'],presets=[dict(id=k,label=v[0],port=v[1],backend_port=v[2],kind=v[3],tls=v[4],description=v[5],new_publication=k not in ('rds','rdweb')) for k,v in PRESETS.items()],certificates=certificates,https_frontends=[dict(name=s['name'],port=b['lo'],address=b['host']) for s in bindings(base) if s['type']=='frontend' and s['mode']=='http' for b in s['binds'] if b['tls']],listeners=[dict(name=s['name'],mode=s['mode'],bindings=[dict(address=b['host'],port=b['lo'],tls=b['tls']) for b in s['binds']]) for s in bindings(decode(inventory_raw)) if s['binds']],notes=['DNS домена должен указывать на этот сервер. Внешний firewall и правила облачного провайдера настраиваются у провайдера.','Веб-сайты могут разделять HTTP/HTTPS-вход. RDP, почта и сквозной TLS используют отдельный TCP-порт.'])
+        return dict(registry=registry_info,service_bindings=service_bindings,service_tls=service_tls,discovered_tls=discovered_tls,starttls_frontends=starttls_frontends,exchange_groups=grouped_exchange,diagnostic=diagnostic,discovered_services=discovered,studio=dict(bind=self.engine.settings['bind'],port=self.engine.settings['port'],base_path=self.engine.settings['base_path'],public_url=self.engine.settings['public_url']),service_status=statuses,route_runtime=route_runtime,runtime=runtime,services=models,revision=revision,read_only=self.engine.settings['read_only'],presets=[dict(id=k,label=v[0],port=v[1],backend_port=v[2],kind=v[3],tls=v[4],description=v[5],new_publication=k not in EXISTING_ONLY_PRESETS) for k,v in PRESETS.items()],certificates=certificates,https_frontends=[dict(name=s['name'],port=b['lo'],address=b['host']) for s in bindings(base) if s['type']=='frontend' and s['mode']=='http' for b in s['binds'] if b['tls']],listeners=[dict(name=s['name'],mode=s['mode'],bindings=[dict(address=b['host'],port=b['lo'],tls=b['tls']) for b in s['binds']]) for s in bindings(decode(inventory_raw)) if s['binds']],notes=['DNS домена должен указывать на этот сервер. Внешний firewall и правила облачного провайдера настраиваются у провайдера.','Веб-сайты могут разделять HTTP/HTTPS-вход. RDP, почта и сквозной TLS используют отдельный TCP-порт.'])
 
     def render(self,base,models,probe=True,owned_bindings=None):
         from .mixed_tls import prepare as prepare_mixed

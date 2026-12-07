@@ -3,7 +3,7 @@ window.StudioDomains=(()=>{
 'use strict';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const names=v=>Array.isArray(v)?v:String(v||'').split(/[\s,;]+/).filter(Boolean);
-const kinds=[['https','HTTPS'],['smtps','SMTPS · 465'],['imaps','IMAPS · 993'],['submission','SMTP · 587'],['imap','IMAP · 143']];
+const kinds=[['https','HTTPS'],['smtps','SMTPS · 465'],['imaps','IMAPS · 993'],['submission','Почта SMTP 587 / STARTTLS'],['imap','IMAP · 143']];
 const paths=[['/owa','OWA'],['/Autodiscover','Autodiscover'],['/mapi','MAPI'],['/Microsoft-Server-ActiveSync','ActiveSync'],['/ews','EWS'],['/rpc','RPC'],['/ecp','ECP'],['/oab','OAB']];
 function applicable(m){return !m.import_pool&&['https','exchange','studio','websocket','rdwebproxy'].includes(m.protocol)}
 function init(m,data){if(m.domain_bindings)return;const mail=m.exchange_mail||[],web=names(m.domains?.length?m.domains:[m.domain,...names(m.aliases)]).filter(Boolean),all=[...new Set([...web,...mail.filter(c=>c.enabled).flatMap(c=>c.domains||names(c.sni_domains))])];m.domain_bindings=(all.length?all:['']).map((d,i)=>{const services=[...(web.includes(d)||!d?['https']:[]),...mail.filter(c=>c.enabled&&((c.domains||names(c.sni_domains)).includes(d)||['imap','submission'].includes(c.classification?.id||c.protocol)&&web.includes(d))).map(c=>c.classification?.id||c.protocol)];const report=data.service_tls?.[m.id]?.rows?.find(r=>r.domain===d),cert=report?.certificates?.find(c=>c.name===m.certificate)||report?.certificates?.find(c=>!c.expired&&!c.not_yet_valid);return {domains:d?[d]:[],certificate:cert?.name||m.certificate||'',services,primary:i===0}})}
