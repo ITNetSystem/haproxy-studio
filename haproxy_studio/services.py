@@ -308,7 +308,7 @@ class ServiceManager:
         if getattr(self.engine,'registry',None):registry_info,service_bindings=self.engine.registry.inspect(raw,revision,service_bindings)
         return dict(registry=registry_info,service_bindings=service_bindings,service_tls=service_tls,discovered_tls=discovered_tls,starttls_frontends=starttls_frontends,exchange_groups=grouped_exchange,diagnostic=diagnostic,discovered_services=discovered,studio=dict(bind=self.engine.settings['bind'],port=self.engine.settings['port'],base_path=self.engine.settings['base_path'],public_url=self.engine.settings['public_url']),service_status=statuses,route_runtime=route_runtime,runtime=runtime,services=models,revision=revision,read_only=self.engine.settings['read_only'],presets=[dict(id=k,label=v[0],port=v[1],backend_port=v[2],kind=v[3],tls=v[4],description=v[5],new_publication=k not in EXISTING_ONLY_PRESETS) for k,v in PRESETS.items()],certificates=certificates,https_frontends=[dict(name=s['name'],port=b['lo'],address=b['host']) for s in bindings(base) if s['type']=='frontend' and s['mode']=='http' for b in s['binds'] if b['tls']],listeners=[dict(name=s['name'],mode=s['mode'],bindings=[dict(address=b['host'],port=b['lo'],tls=b['tls']) for b in s['binds']]) for s in bindings(decode(inventory_raw)) if s['binds']],notes=['DNS домена должен указывать на этот сервер. Внешний firewall и правила облачного провайдера настраиваются у провайдера.','Веб-сайты могут разделять HTTP/HTTPS-вход. RDP, почта и сквозной TLS используют отдельный TCP-порт.'])
 
-    def render(self,base,models,probe=True,owned_bindings=None):
+    def render(self,base,models,probe=True,owned_bindings=None,*,warning_service_ids=None):
         from .mixed_tls import prepare as prepare_mixed
         base,mixed_notes=prepare_mixed(self,base,models,probe)
         lines=base.splitlines(keepends=True);parsed=bindings(base)
@@ -436,7 +436,6 @@ class ServiceManager:
             if model.get('import_pool'):
                 from .acl_import import attach as attach_acl
                 attach_acl(self,base,parsed,model,add,models)
-                warnings.append('«'+model['name']+'»: используется общий backend '+model['import_pool']+'. Его параметры и исходные ACL frontend сохраняются. Изменение пула затронет все ссылающиеся публикации.')
                 continue
             http=PRESETS[model['protocol']][3]=='http'
             if model['tls_mode']=='terminate':self.certificate_check(model)
@@ -458,8 +457,11 @@ class ServiceManager:
                 attach(model,name)
                 if model.get('redirect'):attach(model,listener(model,model['http_port'],False,True),True)
             else:next(s for s in claimed if s['name']==name)['models'].append(model)
-            if model['upstream_tls'] and not model['upstream_verify']:warnings.append('«'+model['name']+'»: проверка сертификата внутреннего сервера отключена.')
-            if model['path']!='/':warnings.append('Путь '+model['path']+' имеет приоритет перед ручными маршрутами этого домена. Остальные пути сохраняются.')
+            if warning_service_ids is None or model['id'] in warning_service_ids:
+                if model['upstream_tls'] and not model['upstream_verify']:
+                    warnings.append('«'+model['name']+'»: проверка сертификата внутреннего сервера отключена.')
+                if model['path']!='/':
+                    warnings.append('«'+model['name']+'»: путь '+model['path']+' имеет приоритет перед ручными маршрутами этого домена.')
         for spec in claimed:
             first=(spec['models'] or spec['redirects'])[0];http=spec['http'];bind_host='0.0.0.0' if spec['address']=='*' else spec['address']
             body='frontend '+spec['name']+'\n    bind '+address(bind_host,spec['port'])
@@ -692,7 +694,8 @@ class ServiceManager:
         if action!='delete' and existing:
             from .naming import changes,references
             base=references(base,changes(existing,model))
-        candidate,warnings=self.render(base,models,probe,owned)
+        warning_service_ids={model['id']} if action!='delete' else set()
+        candidate,warnings=self.render(base,models,probe,owned,warning_service_ids=warning_service_ids)
         from .tls_selection import select as select_certificates,cleanup as cleanup_certificates
         if action!='delete' and selected_certificates is not None:
             candidate,notes=select_certificates(self,candidate,model['id'],selected_certificates);warnings+=notes

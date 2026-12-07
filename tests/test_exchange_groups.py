@@ -18,6 +18,15 @@ class ExchangeGroupTests(ServicesFixture):
     def request(self,catalog,**extra):return dict(id=catalog['exchange_groups'][0]['id'],revision=catalog['revision'],services=catalog['services'],**extra)
     def test_existing_imports_are_one_group_without_writes_and_noop_is_exact(self):
         c=self.adopt();original=self.config.read_bytes();self.assertEqual(1,len(c['exchange_groups']));self.assertEqual(8,len(c['exchange_groups'][0]['members']));checked,draft=preview(self.manager,self.request(c));self.assertTrue(checked['ok'],checked['output']);self.assertFalse(checked['changed']);self.assertEqual(original,draft['raw']);self.assertEqual(original,self.config.read_bytes())
+    def test_unrelated_publication_preview_omits_import_inventory(self):
+        self.adopt()
+        checked,draft=self.preview(self.data('http',name='Portal',domain='portal.example.test',port=18081,path='/app',redirect=False))
+        self.assertTrue(checked['ok'],checked['output'])
+        self.assertTrue(checked['baseline']['ok'])
+        self.assertTrue(any('/app' in note for note in checked['warnings']))
+        self.assertFalse(any('be_exchange_' in note for note in checked['warnings']))
+        self.assertIn(b'use_backend be_exchange_acme_owa',draft['raw'])
+
     def test_health_domains_and_paths_are_changed_in_one_draft(self):
         c=self.adopt();original=self.config.read_bytes();m=c['services'][0];m['import_changes']=dict(confirm=True,health_path='/owa/custom-health.htm',timeout_server='90m');m['aliases']=['other.example.test'];role=c['exchange_groups'][0]['roles'][m['id']];spec=m['import_settings']['paths'][0];m['import_paths']={spec['name']:['/custom-'+role]}
         checked,draft=preview(self.manager,self.request(c));self.assertTrue(checked['ok'],checked['output']);self.assertIn(b'timeout server 90m',draft['raw']);self.assertIn(b'other.example.test',draft['raw']);self.assertIn(b'/owa/custom-health.htm',draft['raw']);self.assertEqual(8,draft['raw'].count(b'slowstart 30s'));self.assertEqual(original,self.config.read_bytes());self.config.write_bytes(draft['raw']);self.assertEqual(1,len(self.manager.catalog()['exchange_groups']))
