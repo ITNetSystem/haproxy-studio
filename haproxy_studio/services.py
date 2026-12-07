@@ -324,10 +324,27 @@ class ServiceManager:
                 if name.lower() in used:raise ValueError('Имя backend уже используется: '+name+'. Выберите другое имя в настройках сервиса.')
                 used.add(name.lower())
         insertions={};tls_add={};tail=[];claimed=[];warnings=list(mixed_notes)
-        def labelled(model,kind,body):
-            label=model['name'].replace('\n',' ').replace('\r',' ')
-            return ('# Сервис: '+label+' | '+kind+' | '+backend_name(model)+'\n' if model.get('acl_prefix') else '')+body
-        def add(index,model,kind,body):insertions.setdefault(index,[]).append((1 if kind=='route' else 0,block(model['id'],kind,labelled(model,kind,body))))
+        def labelled(model, description, body):
+            name = ' '.join(model['name'].splitlines())
+            return f'# Сервис «{name}» — {description}\n{body}'
+
+        def add(index, model, kind, body):
+            descriptions = {
+                'redirect': 'перенаправление HTTP на HTTPS',
+                'policy': 'условия и обработка HTTP-запросов',
+                'route': 'выбор группы серверов',
+            }
+            if kind.startswith('aclroute'):
+                number = int(kind.removeprefix('aclroute')) + 1
+                description = f"правило маршрутизации №{number} из исходного конфига → {model['import_pool']}"
+            else:
+                description = descriptions[kind]
+                if kind in ('redirect', 'policy') and model.get('http_action') == 'redirect':
+                    description = 'перенаправление HTTP-запросов'
+            content = labelled(model, description, body)
+            insertions.setdefault(index, []).append(
+                (1 if kind == 'route' else 0, block(model['id'], kind, content))
+            )
         def listener(model,port,tls,http_redirect=False):
             from .preserve import resolve_https
             if model.get('tcp_frontend') and not http_redirect:
@@ -454,9 +471,20 @@ class ServiceManager:
             body+='\n    mode '+('http' if http else 'tcp')+'\n    timeout client '+str(first.get('client_timeout',first['timeout']))+'s\n'
             if first.get('log_global'):body+='    log global\n'
             if http:
-                rules=''.join(route(m,True) for m in spec['redirects'])+''.join(route(m) for m in spec['models'])
-                body+=''.join(line for line in rules.splitlines(True) if not line.lstrip().startswith(('use_backend ','default_backend ')))
-                body+=''.join(line for line in rules.splitlines(True) if line.lstrip().startswith(('use_backend ','default_backend ')))
+                policies = []
+                choices = []
+                for item, redirect in [(m, True) for m in spec['redirects']] + [(m, False) for m in spec['models']]:
+                    rules = route(item, redirect).splitlines(keepends=True)
+                    backend_rules = [line for line in rules if line.lstrip().startswith(('use_backend ', 'default_backend '))]
+                    http_rules = [line for line in rules if line not in backend_rules]
+                    if http_rules:
+                        description = ('перенаправление HTTP-запросов' if item.get('http_action') == 'redirect'
+                                       else 'перенаправление HTTP на HTTPS' if redirect
+                                       else 'условия и обработка HTTP-запросов')
+                        policies.append(labelled(item, description, ''.join(http_rules)))
+                    if backend_rules:
+                        choices.append(labelled(item, 'выбор группы серверов', ''.join(backend_rules)))
+                body += ''.join(policies + choices)
             else:
                 body+='    option tcplog\n'
                 if first['protocol']=='rds' and first.get('rds_mode')=='token':
@@ -475,11 +503,11 @@ class ServiceManager:
                 else:
                     if first['allowed_ips']:body+='    tcp-request connection reject unless { src '+first['allowed_ips']+' }\n'
                     body+='    default_backend '+backend_name(first)+'\n'
-            tail.append(block(first['id'],'listener_'+str(spec['port']),labelled(first,'вход '+str(spec['port']),body)))
+            tail.append(block(first['id'],'listener_'+str(spec['port']),labelled(first,'слушатель на порту '+str(spec['port']),body)))
         for model in models:
             body='# studio-model '+packed(model)+'\n'
             if model['enabled']:body+=self.backend(model)
-            tail.append(block(model['id'],'model',labelled(model,'настройки и серверы',body)))
+            tail.append(block(model['id'],'model',labelled(model,'сохранённые настройки и внутренние серверы',body)))
         out=[]
         for index,line in enumerate(lines):
             out.extend(value for _,value in sorted(insertions.get(index,[]),key=lambda pair:pair[0]))
