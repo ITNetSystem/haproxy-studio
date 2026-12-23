@@ -2,10 +2,15 @@
 import ipaddress
 import json
 import os
+import re
+import shlex
+import shutil
+import socket
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 LOOPBACK = "127.0.0.1"
 IGNORED_INTERFACES = ("docker", "veth", "br-", "virbr")
@@ -78,15 +83,119 @@ def configure(address, path, template):
         packaged_socket = Path("/run/haproxy/admin.sock")
         if packaged_socket.is_socket():
             config["runtime_socket"] = str(packaged_socket)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+    write_settings(path, config)
+
+
+def write_settings(path, config):
+    atomic_write(path, (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode())
+
+
+def atomic_write(path, body):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
         temporary = Path(output.name)
         try:
-            json.dump(config, output, ensure_ascii=False, indent=2)
-            output.write("\n")
+            if path.exists():
+                info = path.stat()
+                os.fchmod(output.fileno(), info.st_mode & 0o777)
+                os.fchown(output.fileno(), info.st_uid, info.st_gid)
+            output.write(body)
             output.flush()
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+def runtime_ready(path):
+    if not path or not path.startswith("/"):
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(1)
+            client.connect(path)
+            client.sendall(b"show info\n")
+            response = client.makefile("rb").read(65536)
+            return any(line.startswith(b"Version: ") for line in response.splitlines())
+    except OSError:
+        return False
+
+
+def configured_sockets(body):
+    for line in body.decode(errors="replace").splitlines():
+        if not re.match(r"^\s*stats\s+socket\s+", line):
+            continue
+        try:
+            endpoint = shlex.split(line, comments=True)[2]
+        except (ValueError, IndexError):
+            continue
+        yield endpoint.removeprefix("unix@")
+
+
+def setup_stats(path):
+    config = json.loads(path.read_text())
+    haproxy = Path(config["config_file"]).resolve(strict=True)
+    body = haproxy.read_bytes()
+    extra_dir = config.get("extra_config_dir")
+    extra = sorted(Path(extra_dir).glob("*.cfg")) if extra_dir else []
+    candidates = [config.get("runtime_socket"), *configured_sockets(body)]
+    for file in extra:
+        candidates.extend(configured_sockets(file.read_bytes()))
+    for candidate in dict.fromkeys(candidates):
+        if runtime_ready(candidate):
+            if config.get("runtime_socket") != candidate:
+                config["runtime_socket"] = candidate
+                write_settings(path, config)
+            print("Статистика HAProxy:", candidate)
+            return
+
+    endpoint = "/run/haproxy-studio-stats.sock"
+    directive = f"    stats socket {endpoint} mode 600 level user\n".encode()
+    if endpoint in configured_sockets(body):
+        candidate = body
+    else:
+        if os.path.lexists(endpoint):
+            raise ValueError(f"Путь {endpoint} уже занят. Проверьте конфигурацию сокетов HAProxy.")
+        global_header = re.search(rb"(?m)^[ \t]*global[ \t]*(?:#[^\n]*)?\r?\n", body)
+        offset = global_header.end() if global_header else 0
+        prefix = body[:offset] if global_header else b"global\n"
+        candidate = prefix + directive + body[offset:]
+
+    binary = config.get("haproxy_binary", "auto")
+    if binary == "auto":
+        binary = shutil.which("haproxy") or "/usr/sbin/haproxy"
+    with tempfile.NamedTemporaryFile(dir=haproxy.parent) as draft:
+        draft.write(candidate)
+        draft.flush()
+        command = [binary, "-c", "-f", draft.name]
+        for file in extra:
+            command += ["-f", str(file)]
+        subprocess.run(command, check=True)
+
+    backup = None
+    if candidate != body:
+        if haproxy.read_bytes() != body:
+            raise ValueError("Конфигурация HAProxy изменилась во время проверки.")
+        with tempfile.NamedTemporaryFile(prefix=haproxy.name + ".before-stats-",
+                                         dir=haproxy.parent, delete=False) as copy:
+            copy.write(body)
+            backup = copy.name
+        print("Копия конфига HAProxy:", backup)
+        atomic_write(haproxy, candidate)
+    try:
+        subprocess.run(["systemctl", "reload-or-restart", "haproxy"], check=True)
+        for _ in range(10):
+            if runtime_ready(endpoint):
+                break
+            time.sleep(0.25)
+        else:
+            raise ValueError(f"HAProxy не открыл socket статистики {endpoint}.")
+        config["runtime_socket"] = endpoint
+        write_settings(path, config)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if backup and haproxy.read_bytes() == candidate:
+            atomic_write(haproxy, body)
+            subprocess.run(["systemctl", "reload-or-restart", "haproxy"], check=False)
+        raise
+    print("Статистика HAProxy:", endpoint)
 
 
 def main():
@@ -95,6 +204,8 @@ def main():
         print(select_address(args[0]))
     elif command == "configure":
         configure(args[0], Path(args[1]), Path(args[2]))
+    elif command == "stats":
+        setup_stats(Path(args[0]))
     elif command == "show":
         config = json.loads(Path(args[0]).read_text())
         print("Адрес панели:", config.get("public_url", "http://127.0.0.1:9130").rstrip("/")

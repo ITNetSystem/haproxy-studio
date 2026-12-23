@@ -19,7 +19,13 @@ class Resources:
 
     def certificates(self, readonly=False):
         result = self.engine.certificates()
-        from .certificate_info import overlap
+        from .certificate_info import metadata, overlap
+        studio_cert = self.engine.settings.get('tls_cert')
+        if studio_cert:
+            result['studio_https'] = dict(
+                url=self.engine.settings['public_url'] + self.engine.settings['base_path'] + '/',
+                **metadata(self.engine, studio_cert),
+            )
         for cert in result['certificates']:
             cert['overlaps']=[dict(name=other['name'],key_algorithm=other['key_algorithm'],expired=other['expired'],same_key_type=cert['key_algorithm']==other['key_algorithm']) for other in result['certificates'] if other['name']!=cert['name'] and any(overlap(a,b) for a in cert['domains'] for b in other['domains'])]
             cert['used_by'] = self.certificate_references(cert['name'])

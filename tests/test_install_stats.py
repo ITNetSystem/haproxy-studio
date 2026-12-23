@@ -1,0 +1,66 @@
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+class InstallStatsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.config = self.root / 'config.json'
+        self.haproxy = self.root / 'haproxy.cfg'
+        self.original = b'global\n    maxconn 100\ndefaults\n    mode http\n'
+        self.haproxy.write_bytes(self.original)
+        self.config.write_text(json.dumps(dict(config_file=str(self.haproxy), haproxy_binary='/usr/sbin/haproxy',
+                                               runtime_socket='/var/lib/haproxy/stats')))
+        source = Path(__file__).resolve().parents[1] / 'scripts/setup-config.py'
+        self.setup_stats = runpy.run_path(str(source))['setup_stats']
+        self.scope = self.setup_stats.__globals__
+
+    def test_existing_configured_socket_is_used_without_reload(self):
+        self.haproxy.write_bytes(self.original.replace(b'    maxconn', b'    stats socket /run/local.sock level user\n    maxconn'))
+        before = self.haproxy.read_bytes()
+        with patch.dict(self.scope, runtime_ready=lambda name: name == '/run/local.sock'):
+            with patch('subprocess.run') as run:
+                self.setup_stats(self.config)
+                run.assert_not_called()
+        self.assertEqual('/run/local.sock', json.loads(self.config.read_text())['runtime_socket'])
+        self.assertEqual(before, self.haproxy.read_bytes())
+
+    def test_new_socket_is_backed_up_validated_and_checked_after_reload(self):
+        ready = False
+
+        def run(args, *, check):
+            nonlocal ready
+            if args[0] == 'systemctl':
+                ready = True
+            else:
+                self.assertEqual(self.original, self.haproxy.read_bytes())
+                self.assertIn(b'mode 600 level user', Path(args[3]).read_bytes())
+
+        with patch.dict(self.scope, runtime_ready=lambda name: ready and name == '/run/haproxy-studio-stats.sock'):
+            with patch('subprocess.run', side_effect=run):
+                self.setup_stats(self.config)
+        self.assertIn(b'stats socket /run/haproxy-studio-stats.sock mode 600 level user', self.haproxy.read_bytes())
+        self.assertEqual('/run/haproxy-studio-stats.sock', json.loads(self.config.read_text())['runtime_socket'])
+        self.assertEqual(self.original, next(self.root.glob('haproxy.cfg.before-stats-*')).read_bytes())
+
+
+    def test_reload_failure_restores_config_and_leaves_studio_settings(self):
+        before = self.config.read_bytes()
+
+        def run(args, *, check):
+            if args[0] == 'systemctl' and check:
+                raise subprocess.CalledProcessError(1, args)
+
+        with patch.dict(self.scope, runtime_ready=lambda name: False):
+            with patch('subprocess.run', side_effect=run):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.setup_stats(self.config)
+        self.assertEqual(self.original, self.haproxy.read_bytes())
+        self.assertEqual(before, self.config.read_bytes())

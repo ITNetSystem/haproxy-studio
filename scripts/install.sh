@@ -2,22 +2,25 @@
 set -eu
 
 usage() {
-  printf '%s\n' 'sudo sh scripts/install.sh [--listen IPv4] [--system-haproxy] [--upgrade-haproxy | --skip-haproxy]' \
+  printf '%s\n' 'sudo sh scripts/install.sh [--listen IPv4] [--system-haproxy] [--upgrade-haproxy | --skip-haproxy] [--setup-stats]' \
     '  --listen IPv4      Адрес панели. 127.0.0.1 оставляет доступ через SSH-туннель.' \
     '  --system-haproxy   Только репозитории APT, уже настроенные на сервере.' \
     '  --upgrade-haproxy  Обновить установленный пакет HAProxy на Ubuntu без вопроса.' \
-    '  --skip-haproxy     Установить только Studio.'
+    '  --skip-haproxy     Не устанавливать и не обновлять пакет HAProxy.' \
+    '  --setup-stats      Подключить статистику HAProxy. При добавлении socket требуется reload.'
 }
 
 listen=
 system_packages=no
 haproxy_action=ask
+setup_stats=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --listen) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; listen=$2; shift ;;
     --system-haproxy) system_packages=yes ;;
     --upgrade-haproxy) haproxy_action=upgrade ;;
     --skip-haproxy) haproxy_action=skip ;;
+    --setup-stats) setup_stats=yes ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -102,6 +105,7 @@ if [ "${ID:-}" = ubuntu ] && [ "$haproxy_action" != skip ]; then
       apt-get -y -o Dpkg::Options::=--force-confold install haproxy
     fi
     systemctl enable --now haproxy
+    setup_stats=yes
   fi
 fi
 
@@ -111,6 +115,9 @@ cp -R "$source_dir/haproxy_studio" /opt/haproxy-studio/
 if [ -n "$listen" ]; then
   python3 "$source_dir/scripts/setup-config.py" configure "$listen" "$config" "$source_dir/config.example.json"
 fi
+if [ "$setup_stats" = yes ]; then
+  python3 "$source_dir/scripts/setup-config.py" stats "$config"
+fi
 install -m 644 "$source_dir/deploy/haproxy-studio.service" /etc/systemd/system/haproxy-studio.service
 systemctl daemon-reload
 if [ "$first_install" = yes ]; then
@@ -119,7 +126,7 @@ if [ "$first_install" = yes ]; then
   else
     echo 'После настройки HAProxy запустите панель командой sudo systemctl enable --now haproxy-studio.'
   fi
-elif [ -n "$listen" ]; then
+elif [ -n "$listen" ] || [ "$setup_stats" = yes ]; then
   systemctl restart haproxy-studio
 else
   echo 'Файлы Studio обновлены. Для загрузки обновления выполните sudo systemctl restart haproxy-studio.'
