@@ -18,6 +18,8 @@ def prepare(engine,model,data):
     if model['protocol']!='studio':
         if local_target(engine.settings,model) and model.get('domain') and model['tls_mode']=='terminate' and 'https://'+model['domain']+(':'+str(model['port']) if model['port']!=443 else '')!=engine.settings['public_url']:raise ValueError('Обнаружена публикация самой панели с другим публичным адресом. Выберите тип «HAProxy Studio — эта панель», чтобы проверить base_path и смену public_url.')
         return None
+    if engine.settings.get('tls_cert'):
+        raise ValueError('Studio сейчас принимает HTTPS напрямую. Для мастера публикации через HAProxy сначала переключите локальный вход на HTTP: sudo sh scripts/install.sh --skip-haproxy --listen 127.0.0.1.')
     base=engine.settings['base_path'] or '/'
     if model['path']!=base or model['strip_prefix'] or model['upstream_tls'] or model['proxy_protocol']:
         raise ValueError('Публикация Studio: сохраните base_path, HTTP до локальной панели, без удаления префикса и PROXY protocol.')

@@ -1,6 +1,7 @@
 [Unit]
 Description=HAProxy Studio administration interface
-After=network.target haproxy.service
+Wants=network-online.target
+After=network-online.target haproxy.service
 
 [Service]
 Type=notify

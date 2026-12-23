@@ -313,6 +313,26 @@ class Application:
                 return self.reply(404, dict(error='Действие не найдено.'))
         return Handler
 
+class StudioHTTPSServer(ThreadingHTTPServer):
+    def __init__(self, address, handler, certfile, keyfile):
+        import ssl
+
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.context.load_cert_chain(certfile, keyfile)
+        super().__init__(address, handler)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            request.settimeout(10)
+            connection = self.context.wrap_socket(request, server_side=True)
+        except OSError:
+            self.shutdown_request(request)
+            return
+        connection.settimeout(None)
+        super().process_request_thread(connection, client_address)
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser()
@@ -330,7 +350,11 @@ def main():
         app.reset_password()
         print('Password updated in state_dir/initial-password. Restart the service to revoke existing sessions.')
         return
-    server = ThreadingHTTPServer((settings['bind'], settings['port']), app.handler())
+    address = (settings['bind'], settings['port'])
+    if settings.get('tls_cert'):
+        server = StudioHTTPSServer(address, app.handler(), settings['tls_cert'], settings['tls_key'])
+    else:
+        server = ThreadingHTTPServer(address, app.handler())
     server.daemon_threads = True
     notify_ready()
     print('HAProxy Studio готова. Данные: '+str(app.engine.state)+'. Пароль не выводится в журнал.', flush=True)

@@ -43,6 +43,43 @@ class StartupTests(unittest.TestCase):
                 self.assertIsNone(process.poll())
             finally:
                 process.terminate();process.communicate(timeout=5);receiver.close()
+    def test_direct_https_uses_configured_certificate_and_preserves_host_checks(self):
+        import http.client
+        import runpy
+        import ssl
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = root / 'settings.json'
+            setup = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/setup-config.py'))
+            cert, key = setup['create_certificate'](root / 'state', '127.0.0.1')
+            with socket.socket() as free:
+                free.bind(('127.0.0.1', 0))
+                port = free.getsockname()[1]
+            settings = dict(DEFAULTS, state_dir=str(root / 'state'), read_only=True, port=port,
+                            public_url=f'https://127.0.0.1:{port}', tls_cert=cert, tls_key=key)
+            config.write_text(json.dumps(settings))
+            receiver = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            receiver.bind(str(root / 'notify'))
+            receiver.settimeout(10)
+            env = dict(os.environ, STUDIO_CONFIG=str(config), NOTIFY_SOCKET=str(root / 'notify'))
+            process = subprocess.Popen([sys.executable, '-m', 'haproxy_studio'], env=env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                self.assertIn(b'READY=1', receiver.recv(4096))
+                context = ssl.create_default_context(cafile=cert)
+                for host, status in ((f'127.0.0.1:{port}', 200), ('other.example.test', 403)):
+                    client = http.client.HTTPSConnection('127.0.0.1', port, context=context, timeout=3)
+                    try:
+                        client.request('GET', '/haproxy-admin/', headers={'Host': host})
+                        self.assertEqual(status, client.getresponse().status)
+                    finally:
+                        client.close()
+            finally:
+                process.terminate()
+                process.communicate(timeout=5)
+                receiver.close()
+
     def test_check_is_nonmutating_and_does_not_print_password(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);settings=copy.deepcopy(DEFAULTS);settings.update(state_dir=str(root/'absent-state'),config_file=str(root/'missing.cfg'),haproxy_binary='/nonexistent',read_only=True)

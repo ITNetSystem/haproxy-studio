@@ -67,7 +67,7 @@ container tests do not verify a booted systemd host or SELinux policy.
 
 ## Native installation
 
-Install Python 3.9+ and an existing HAProxy with your distribution package manager.
+Install Python 3.9+ and OpenSSL. On Ubuntu, the installer can install and start HAProxy when missing and prompts before upgrading an installed APT package. On other distributions, install HAProxy with your package manager.
 Clone this repository or extract its source archive, then run:
 
 ```sh
@@ -77,15 +77,17 @@ sudo systemctl enable --now haproxy-studio
 sudo cat /var/lib/haproxy-studio/initial-password
 ```
 
-Open `http://127.0.0.1:9130/haproxy-admin/`, username `admin`. From another machine,
-use an SSH tunnel: `ssh -L 9130:127.0.0.1:9130 user@server`.
+On a fresh Ubuntu installation, open the HTTPS URL printed by the installer and
+verify the displayed certificate fingerprint before trusting the self-signed
+certificate. Use `--listen IP` to choose another interface. When Studio listens
+on loopback, use `ssh -L 9130:127.0.0.1:9130 user@server` from your computer and
+open `http://127.0.0.1:9130/haproxy-admin/`. Sign in as `admin`.
 For permanent browser access, configure an HTTPS reverse proxy and set `public_url`
 to its exact origin (for example `https://admin.example.org`, without the base path).
 No firewall, DNS or public proxy rule is created by the installer.
 The initial password is generated locally, never committed or printed in logs.
 
-The installer preserves existing application settings, never installs/replaces
-HAProxy and does not start or reload either service. Native apply mode needs
+An ordinary reinstall preserves the Studio configuration. Use `--skip-haproxy` to manage the proxy package separately, and `--system-haproxy` to use only configured APT repositories. Native apply mode needs
 privileges to read HAProxy dependencies, replace its config, and reload the service.
 Review these permissions before enabling writes. Start with `read_only: true`.
 

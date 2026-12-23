@@ -47,6 +47,12 @@ def load(path=None):
         raise ValueError("public_url must be an HTTP(S) origin")
     if origin.scheme == "http" and origin.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("Public access requires HTTPS; HTTP is allowed only on loopback")
+    tls_cert, tls_key = result.get("tls_cert"), result.get("tls_key")
+    if tls_cert or tls_key:
+        if not all(isinstance(value, str) and value for value in (tls_cert, tls_key)):
+            raise ValueError("Provide both tls_cert and tls_key")
+        if origin.scheme != "https":
+            raise ValueError("The direct TLS listener requires an HTTPS public_url")
     result["public_url"] = result["public_url"].rstrip("/")
     if not isinstance(result["base_path"], str) or not result["base_path"].startswith("/") or any(x in result["base_path"] for x in ("..", "?", "#", ";")):
         raise ValueError("Invalid base_path")

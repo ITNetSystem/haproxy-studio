@@ -1,18 +1,128 @@
 #!/bin/sh
-# Installs the application only. Never installs, rewrites or reloads HAProxy.
 set -eu
-if [ "$(id -u)" -ne 0 ]; then echo 'Run as root (sudo sh scripts/install.sh).' >&2; exit 1; fi
-command -v python3 >/dev/null || { echo 'Install Python 3.9+ using apt/dnf first.' >&2; exit 1; }
+
+usage() {
+  printf '%s\n' 'sudo sh scripts/install.sh [--listen IPv4] [--system-haproxy] [--upgrade-haproxy | --skip-haproxy]' \
+    '  --listen IPv4      Адрес панели. 127.0.0.1 оставляет доступ через SSH-туннель.' \
+    '  --system-haproxy   Только репозитории APT, уже настроенные на сервере.' \
+    '  --upgrade-haproxy  Обновить установленный пакет HAProxy на Ubuntu без вопроса.' \
+    '  --skip-haproxy     Установить только Studio.'
+}
+
+listen=
+system_packages=no
+haproxy_action=ask
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --listen) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; listen=$2; shift ;;
+    --system-haproxy) system_packages=yes ;;
+    --upgrade-haproxy) haproxy_action=upgrade ;;
+    --skip-haproxy) haproxy_action=skip ;;
+    --help|-h) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+if [ "$(id -u)" -ne 0 ]; then echo 'Запустите установщик через sudo.' >&2; exit 1; fi
+command -v python3 >/dev/null || { echo 'Сначала установите Python 3.9+.' >&2; exit 1; }
 python3 -c 'import sys; assert sys.version_info >= (3,9), "Python 3.9+ required"'
-command -v systemctl >/dev/null || { echo 'systemd required; otherwise use Docker or run python3 -m haproxy_studio.' >&2; exit 1; }
+command -v systemctl >/dev/null || { echo 'Для нативной установки нужен systemd.' >&2; exit 1; }
+
 source_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+config=/etc/haproxy-studio/config.json
+first_install=no
+if [ ! -f "$config" ]; then first_install=yes; fi
+
+if [ -r /etc/os-release ]; then
+  . /etc/os-release
+fi
+if [ "$first_install" = yes ] && [ -z "$listen" ] && [ "${ID:-}" != ubuntu ]; then
+  listen=127.0.0.1
+fi
+
+# Validate the selected address before making package changes.
+if [ "$first_install" = yes ] || [ -n "$listen" ]; then
+  listen=$(python3 "$source_dir/scripts/setup-config.py" address "$listen")
+  if [ "$listen" != 127.0.0.1 ]; then
+    command -v openssl >/dev/null || { echo 'Для первого запуска HTTPS установите openssl.' >&2; exit 1; }
+    printf 'Настраиваю прямой HTTPS-доступ на IP %s.\n' "$listen"
+  fi
+fi
+
+if [ "${ID:-}" = ubuntu ] && [ "$haproxy_action" != skip ]; then
+  if command -v haproxy >/dev/null || [ -x /usr/local/sbin/haproxy ] || [ -x /usr/sbin/haproxy ] ||
+     [ "$(dpkg-query -W -f='${db:Status-Status}' haproxy 2>/dev/null || true)" = installed ]; then
+    answer=no
+    if [ "$haproxy_action" = upgrade ]; then
+      answer=yes
+    elif [ -t 0 ]; then
+      printf '%s' 'HAProxy уже установлен. Обновить пакет из текущих репозиториев APT? Это может перезапустить HAProxy [y/N] '
+      read -r answer || answer=no
+    fi
+    case "$answer" in
+      y|Y|yes|YES|д|Д|да|Да)
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' haproxy 2>/dev/null || true)" = installed ] &&
+           [ "$(command -v haproxy || printf /usr/sbin/haproxy)" = /usr/sbin/haproxy ]; then
+          apt-get -o APT::Update::Error-Mode=any update
+          candidate=$(LC_ALL=C apt-cache policy haproxy | awk '/Candidate:/ {print $2; exit}')
+          case "${candidate#*:}" in
+            2.[4-9].*|3.[0-4].*)
+              if [ -d /etc/haproxy ]; then
+                backup=$(mktemp -d /etc/haproxy.backup-XXXXXXXX)
+                cp -a /etc/haproxy/. "$backup/"
+                printf 'Резервная копия HAProxy: %s\n' "$backup"
+              fi
+              apt-get -y -o Dpkg::Options::=--force-confold install --only-upgrade haproxy
+              ;;
+            *) printf 'Кандидат APT %s вне веток HAProxy 2.4–3.4. Обновление пропущено.\n' "$candidate" >&2 ;;
+          esac
+        else
+          echo 'Текущий HAProxy установлен вне системного пакета. Обновите его тем же способом, которым его установили.' >&2
+        fi
+        ;;
+    esac
+  else
+    branch=
+    if [ "$system_packages" = no ]; then
+      case "$(dpkg --print-architecture):${VERSION_CODENAME:-}" in
+        amd64:jammy|arm64:jammy) branch=3.0 ;;
+        amd64:noble|arm64:noble) branch=3.2 ;;
+        amd64:resolute|arm64:resolute) branch=3.4 ;;
+      esac
+    fi
+    apt-get -o APT::Update::Error-Mode=any update
+    if [ -n "$branch" ]; then
+      printf 'Устанавливаю последнюю пакетную версию ветки %s из ppa:vbernat/haproxy-%s.\n' "$branch" "$branch"
+      apt-get install -y --no-install-recommends software-properties-common
+      add-apt-repository --yes --no-update "ppa:vbernat/haproxy-$branch"
+      apt-get -o APT::Update::Error-Mode=any update
+      apt-get -y -o Dpkg::Options::=--force-confold install "haproxy=$branch.*"
+    else
+      echo 'Устанавливаю HAProxy из настроенных репозиториев APT.'
+      apt-get -y -o Dpkg::Options::=--force-confold install haproxy
+    fi
+    systemctl enable --now haproxy
+  fi
+fi
+
 install -d -m 755 /opt/haproxy-studio /etc/haproxy-studio
 install -d -m 700 /var/lib/haproxy-studio
-# Copy executable sources only, never development state or private settings.
 cp -R "$source_dir/haproxy_studio" /opt/haproxy-studio/
-if [ ! -f /etc/haproxy-studio/config.json ]; then
-  install -m 600 "$source_dir/config.example.json" /etc/haproxy-studio/config.json
+if [ -n "$listen" ]; then
+  python3 "$source_dir/scripts/setup-config.py" configure "$listen" "$config" "$source_dir/config.example.json"
 fi
 install -m 644 "$source_dir/deploy/haproxy-studio.service" /etc/systemd/system/haproxy-studio.service
 systemctl daemon-reload
-printf '%s\n' 'Установлено. Проверьте /etc/haproxy-studio/config.json, затем:' 'cd /opt/haproxy-studio' 'STUDIO_CONFIG=/etc/haproxy-studio/config.json python3 -m haproxy_studio --check' 'systemctl enable --now haproxy-studio' 'systemctl restart haproxy-studio  # если панель уже работала: enable --now её не перезапускает' 'После успешного запуска: cat /var/lib/haproxy-studio/initial-password' 'При ошибке: journalctl -u haproxy-studio -n 50 --no-pager' 'Если state_dir изменён, ищите initial-password в нём. Существующий пароль не сбрасывается.' 'По умолчанию: наблюдение, http://127.0.0.1:9130/haproxy-admin/'
+if [ "$first_install" = yes ]; then
+  if [ -f /etc/haproxy/haproxy.cfg ]; then
+    systemctl enable --now haproxy-studio
+  else
+    echo 'После настройки HAProxy запустите панель командой sudo systemctl enable --now haproxy-studio.'
+  fi
+elif [ -n "$listen" ]; then
+  systemctl restart haproxy-studio
+else
+  echo 'Файлы Studio обновлены. Для загрузки обновления выполните sudo systemctl restart haproxy-studio.'
+fi
+python3 "$source_dir/scripts/setup-config.py" show "$config"
+echo 'При первом входе используйте admin и пароль из файла initial-password в каталоге данных.'
