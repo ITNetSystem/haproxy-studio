@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 import hashlib
 import hmac
 import http.cookies
@@ -15,7 +16,7 @@ from . import __version__
 from .core import Engine, Conflict, mask
 from .resources import Resources
 from .accounts import Accounts
-from .settings import load
+from .settings import load, studio_proxy_host
 from .startup import diagnostics, notify_ready
 from .services import ServiceManager
 from .certificates import upload as upload_certificate
@@ -351,11 +352,17 @@ def main():
         print('Password updated in state_dir/initial-password. Restart the service to revoke existing sessions.')
         return
     address = (settings['bind'], settings['port'])
-    if settings.get('tls_cert'):
-        server = StudioHTTPSServer(address, app.handler(), settings['tls_cert'], settings['tls_key'])
-    else:
-        server = ThreadingHTTPServer(address, app.handler())
-    server.daemon_threads = True
-    notify_ready()
-    print('HAProxy Studio готова. Данные: '+str(app.engine.state)+'. Пароль не выводится в журнал.', flush=True)
-    server.serve_forever()
+    handler = app.handler()
+    with ExitStack() as listeners:
+        if settings.get('tls_cert'):
+            server = listeners.enter_context(StudioHTTPSServer(address, handler, settings['tls_cert'], settings['tls_key']))
+            proxy_host = studio_proxy_host(settings)
+            if proxy_host:
+                proxy = listeners.enter_context(ThreadingHTTPServer((proxy_host, address[1]), handler))
+                threading.Thread(target=proxy.serve_forever, daemon=True).start()
+                listeners.callback(proxy.shutdown)
+        else:
+            server = listeners.enter_context(ThreadingHTTPServer(address, handler))
+        notify_ready()
+        print('HAProxy Studio готова. Данные: '+str(app.engine.state)+'. Пароль не выводится в журнал.', flush=True)
+        server.serve_forever()

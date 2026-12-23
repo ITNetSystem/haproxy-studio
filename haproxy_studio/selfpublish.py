@@ -6,27 +6,33 @@ import tempfile
 import shlex
 from urllib.parse import urlsplit
 from .core import Conflict
+from .settings import studio_proxy_host
 
 def local_target(settings,model):
     servers=model.get('backends',[])
     if len(servers)!=1 or servers[0]['port']!=settings['port']:return False
     host=servers[0]['host'];bind=settings['bind']
     loopback=('localhost','127.0.0.1','::1')
-    return host==bind or host in loopback and bind in loopback+('0.0.0.0','::')
+    return (host==bind or host==studio_proxy_host(settings)
+            or host in loopback and bind in loopback+('0.0.0.0','::'))
 
 def prepare(engine,model,data):
     if model['protocol']!='studio':
         if local_target(engine.settings,model) and model.get('domain') and model['tls_mode']=='terminate' and 'https://'+model['domain']+(':'+str(model['port']) if model['port']!=443 else '')!=engine.settings['public_url']:raise ValueError('Обнаружена публикация самой панели с другим публичным адресом. Выберите тип «HAProxy Studio — эта панель», чтобы проверить base_path и смену public_url.')
         return None
-    if engine.settings.get('tls_cert'):
-        raise ValueError('Studio сейчас принимает HTTPS напрямую. Для мастера публикации через HAProxy сначала переключите локальный вход на HTTP: sudo sh scripts/install.sh --skip-haproxy --listen 127.0.0.1.')
+    proxy_host=studio_proxy_host(engine.settings)
+    if proxy_host is None:
+        raise ValueError('Для публикации Studio через HAProxy укажите конкретный IPv4-адрес сетевого интерфейса в настройке bind панели. Studio сможет выделить 127.0.0.1 для локального HTTP.')
     base=engine.settings['base_path'] or '/'
-    if model['path']!=base or model['strip_prefix'] or model['upstream_tls'] or model['proxy_protocol']:
-        raise ValueError('Публикация Studio: сохраните base_path, HTTP до локальной панели, без удаления префикса и PROXY protocol.')
-    if not local_target(engine.settings,model):
-        raise ValueError('Публикация этой Studio должна вести на её настроенные bind и port.')
+    if model['path']!=base or model['strip_prefix'] or model['upstream_tls'] or model['proxy_protocol'] or model.get('host_override'):
+        raise ValueError('Публикация Studio требует локальный HTTP, исходные Host и base_path и отключённый PROXY protocol.')
+    if not local_target(engine.settings,model) or (
+        engine.settings.get('tls_cert') and model['backends'][0]['host']!=proxy_host
+    ):
+        raise ValueError(f'Публикация этой Studio должна вести на локальный HTTP {proxy_host}:{engine.settings["port"]}.')
     origin='https://'+model['domain']+(':'+str(model['port']) if model['port']!=443 else '')
     if origin==engine.settings['public_url']:return None
+    if not model['enabled']:raise ValueError('Включите публикацию Studio перед сменой публичного адреса.')
     if not data.get('update_public_url'):raise ValueError('Подтвердите смену public_url на '+origin+'. После применения войдите в панель по новому адресу.')
     path=engine.settings.get('_config_path')
     if not path or not Path(path).is_file():raise ValueError('Для смены public_url запустите Studio с STUDIO_CONFIG, указывающим на постоянный JSON-файл.')
@@ -36,8 +42,7 @@ def prepare(engine,model,data):
 
 def probe(engine):
     import http.client
-    host=engine.settings['bind']
-    if host in ('0.0.0.0','::'):host='127.0.0.1' if host=='0.0.0.0' else '::1'
+    host=studio_proxy_host(engine.settings)
     for suffix in ('/api/health','/'):
         client=http.client.HTTPConnection(host,engine.settings['port'],timeout=3)
         try:

@@ -39,6 +39,24 @@ class ServicesFixture(unittest.TestCase):
     def preview(self,data,action='upsert'):
         return self.manager.preview(data,self.engine.snapshot()[1],action,probe=False)
 class ServicesTests(ServicesFixture):
+    def test_studio_direct_https_publication_uses_loopback_http(self):
+        data = self.data('studio')
+        data.pop('backends')
+        origin = 'https://192.0.2.10:9130'
+        self.settings.update(bind='192.0.2.10', tls_cert='direct.crt', public_url=origin)
+        Path(self.settings['_config_path']).write_text(json.dumps(dict(public_url=origin)))
+        result, draft = self.preview(data)
+        self.assertTrue(result['ok'], result['output'])
+        server = next(line.split() for line in draft['raw'].splitlines() if b'127.0.0.1:9130' in line)
+        self.assertEqual(b'127.0.0.1:9130', server[2])
+        self.assertIn(b'check', server)
+        self.assertNotIn(b'ssl', server)
+        self.assertEqual('https://app.example.test', draft['studio_origin']['origin'])
+        with self.assertRaisesRegex(ValueError, 'локальный HTTP'):
+            self.preview(dict(data, backends=[dict(host='192.0.2.10', port=9130)]))
+        with self.assertRaisesRegex(ValueError, 'Включите публикацию'):
+            self.preview(dict(data, enabled=False))
+
     def test_every_preset_validates_with_installed_haproxy(self):
         if not self.settings['haproxy_binary']:self.skipTest('HAProxy not installed')
         for protocol in PRESETS:

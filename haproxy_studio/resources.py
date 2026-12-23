@@ -23,7 +23,7 @@ class Resources:
         studio_cert = self.engine.settings.get('tls_cert')
         if studio_cert:
             result['studio_https'] = dict(
-                url=self.engine.settings['public_url'] + self.engine.settings['base_path'] + '/',
+                address=f"{self.engine.settings['bind']}:{self.engine.settings['port']}",
                 **metadata(self.engine, studio_cert),
             )
         for cert in result['certificates']:

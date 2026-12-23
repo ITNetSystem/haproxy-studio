@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from .core import Conflict, decode, encode, mask
 from .naming import backend_name
+from .settings import studio_proxy_host
 
 PRESETS = {
     'exchange': ('Microsoft Exchange / Outlook',443,443,'http','terminate','OWA, Autodiscover, MAPI, ActiveSync, EWS, RPC, OAB и управляемый доступ к ECP.'),
@@ -143,8 +144,11 @@ class ServiceManager:
             if protocol=='rdwebproxy':
                 for key,value in dict(upstream_tls=True,health='http',health_path='/RDWeb/',balance='source').items():data.setdefault(key,value)
             else:
+                proxy_host=studio_proxy_host(self.engine.settings)
+                if proxy_host is None:
+                    raise ValueError('Укажите конкретный IPv4-адрес сетевого интерфейса в настройке bind Studio. Тогда 127.0.0.1 будет доступен для локального HTTP.')
                 base_path=self.engine.settings['base_path'] or '/'
-                for key,value in dict(path=base_path,backends=[dict(host={'0.0.0.0':'127.0.0.1','::':'::1'}.get(self.engine.settings['bind'],self.engine.settings['bind']),port=self.engine.settings['port'])],root_redirect=base_path.rstrip('/')+'/',redirect_root=True,canonical_slash=base_path!='/',health='http',health_path=base_path.rstrip('/')+'/api/health',strip_prefix=False).items():data.setdefault(key,value)
+                for key,value in dict(path=base_path,backends=[dict(host=proxy_host,port=self.engine.settings['port'])],root_redirect=base_path.rstrip('/')+'/',redirect_root=True,canonical_slash=base_path!='/',health='http',health_path=base_path.rstrip('/')+'/api/health',strip_prefix=False).items():data.setdefault(key,value)
         if protocol=='rds':
             data=dict(data)
             data.setdefault('balance','leastconn')
@@ -306,7 +310,7 @@ class ServiceManager:
         service_bindings=ownership(models,tls)
         registry_info=dict(storage='configuration',stale=False)
         if getattr(self.engine,'registry',None):registry_info,service_bindings=self.engine.registry.inspect(raw,revision,service_bindings)
-        return dict(registry=registry_info,service_bindings=service_bindings,service_tls=service_tls,discovered_tls=discovered_tls,starttls_frontends=starttls_frontends,exchange_groups=grouped_exchange,diagnostic=diagnostic,discovered_services=discovered,studio=dict(bind=self.engine.settings['bind'],port=self.engine.settings['port'],base_path=self.engine.settings['base_path'],public_url=self.engine.settings['public_url'],direct_https=bool(self.engine.settings.get('tls_cert'))),service_status=statuses,route_runtime=route_runtime,runtime=runtime,services=models,revision=revision,read_only=self.engine.settings['read_only'],presets=[dict(id=k,label=v[0],port=v[1],backend_port=v[2],kind=v[3],tls=v[4],description=v[5],new_publication=k not in EXISTING_ONLY_PRESETS) for k,v in PRESETS.items()],certificates=certificates,https_frontends=[dict(name=s['name'],port=b['lo'],address=b['host']) for s in bindings(base) if s['type']=='frontend' and s['mode']=='http' for b in s['binds'] if b['tls']],listeners=[dict(name=s['name'],mode=s['mode'],bindings=[dict(address=b['host'],port=b['lo'],tls=b['tls']) for b in s['binds']]) for s in bindings(decode(inventory_raw)) if s['binds']],notes=['DNS домена должен указывать на этот сервер. Внешний firewall и правила облачного провайдера настраиваются у провайдера.','Веб-сайты могут разделять HTTP/HTTPS-вход. RDP, почта и сквозной TLS используют отдельный TCP-порт.'])
+        return dict(registry=registry_info,service_bindings=service_bindings,service_tls=service_tls,discovered_tls=discovered_tls,starttls_frontends=starttls_frontends,exchange_groups=grouped_exchange,diagnostic=diagnostic,discovered_services=discovered,studio=dict(bind=self.engine.settings['bind'],port=self.engine.settings['port'],base_path=self.engine.settings['base_path'],public_url=self.engine.settings['public_url'],direct_https=bool(self.engine.settings.get('tls_cert')),proxy_host=studio_proxy_host(self.engine.settings)),service_status=statuses,route_runtime=route_runtime,runtime=runtime,services=models,revision=revision,read_only=self.engine.settings['read_only'],presets=[dict(id=k,label=v[0],port=v[1],backend_port=v[2],kind=v[3],tls=v[4],description=v[5],new_publication=k not in EXISTING_ONLY_PRESETS) for k,v in PRESETS.items()],certificates=certificates,https_frontends=[dict(name=s['name'],port=b['lo'],address=b['host']) for s in bindings(base) if s['type']=='frontend' and s['mode']=='http' for b in s['binds'] if b['tls']],listeners=[dict(name=s['name'],mode=s['mode'],bindings=[dict(address=b['host'],port=b['lo'],tls=b['tls']) for b in s['binds']]) for s in bindings(decode(inventory_raw)) if s['binds']],notes=['DNS домена должен указывать на этот сервер. Внешний firewall и правила облачного провайдера настраиваются у провайдера.','Веб-сайты могут разделять HTTP/HTTPS-вход. RDP, почта и сквозной TLS используют отдельный TCP-порт.'])
 
     def render(self,base,models,probe=True,owned_bindings=None,*,warning_service_ids=None):
         from .mixed_tls import prepare as prepare_mixed

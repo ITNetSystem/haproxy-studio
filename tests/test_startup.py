@@ -52,12 +52,14 @@ class StartupTests(unittest.TestCase):
             root = Path(folder)
             config = root / 'settings.json'
             setup = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/setup-config.py'))
-            cert, key = setup['create_certificate'](root / 'state', '127.0.0.1')
+            interface = '127.0.0.2'
+            cert, key = setup['create_certificate'](root / 'state', interface)
             with socket.socket() as free:
                 free.bind(('127.0.0.1', 0))
                 port = free.getsockname()[1]
-            settings = dict(DEFAULTS, state_dir=str(root / 'state'), read_only=True, port=port,
-                            public_url=f'https://127.0.0.1:{port}', tls_cert=cert, tls_key=key)
+            host = f'{interface}:{port}'
+            settings = dict(DEFAULTS, state_dir=str(root / 'state'), read_only=True, bind=interface,
+                            port=port, public_url='https://' + host, tls_cert=cert, tls_key=key)
             config.write_text(json.dumps(settings))
             receiver = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             receiver.bind(str(root / 'notify'))
@@ -68,13 +70,15 @@ class StartupTests(unittest.TestCase):
             try:
                 self.assertIn(b'READY=1', receiver.recv(4096))
                 context = ssl.create_default_context(cafile=cert)
-                for host, status in ((f'127.0.0.1:{port}', 200), ('other.example.test', 403)):
-                    client = http.client.HTTPSConnection('127.0.0.1', port, context=context, timeout=3)
-                    try:
-                        client.request('GET', '/haproxy-admin/', headers={'Host': host})
-                        self.assertEqual(status, client.getresponse().status)
-                    finally:
-                        client.close()
+                for connect in (lambda: http.client.HTTPSConnection(interface, port, context=context, timeout=3),
+                                lambda: http.client.HTTPConnection('127.0.0.1', port, timeout=3)):
+                    for request_host, status in ((host, 200), ('other.example.test', 403)):
+                        client = connect()
+                        try:
+                            client.request('GET', '/haproxy-admin/', headers={'Host': request_host})
+                            self.assertEqual(status, client.getresponse().status)
+                        finally:
+                            client.close()
             finally:
                 process.terminate()
                 process.communicate(timeout=5)

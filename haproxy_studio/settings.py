@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,19 @@ DEFAULTS = {
     "reload_command": ["systemctl", "reload", "haproxy"],
     "health_command": ["systemctl", "is-active", "--quiet", "haproxy"],
 }
+
+def studio_proxy_host(settings):
+    """Return the local HTTP address that HAProxy can use for Studio."""
+    bind = settings['bind']
+    if not settings.get('tls_cert'):
+        return {'0.0.0.0': '127.0.0.1', '::': '::1'}.get(bind, bind)
+    try:
+        address = ipaddress.IPv4Address(bind)
+    except ValueError:
+        return None
+    if address.is_unspecified or bind == '127.0.0.1':
+        return None
+    return '127.0.0.1'
 
 def executable(value):
     if value != "auto":

@@ -5,6 +5,35 @@ import subprocess
 import unittest
 
 class RemotePresetUITests(unittest.TestCase):
+    def test_direct_studio_card_opens_the_existing_studio_preset(self):
+        node=os.environ.get('NODE_BINARY') or shutil.which('node')
+        if not node:self.skipTest('Node optional')
+        source=Path(__file__).resolve().parents[1]/'haproxy_studio/static/services.js'
+        script=r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert'),context={window:{},URL,StudioTLS:{card:()=>''}};
+vm.runInNewContext(fs.readFileSync(process.argv[1],'utf8'),context);
+const view={querySelector:()=>({setAttribute(){},focus(){}})};
+const studio={bind:'192.0.2.10',proxy_host:'127.0.0.1',port:9130,base_path:'/haproxy-admin',
+              public_url:'https://192.0.2.10:9130',direct_https:true};
+const preset={id:'studio',kind:'http',port:443,backend_port:9130,tls:'terminate',label:'HAProxy Studio'};
+const data={studio,services:[],presets:[preset],certificates:[]};
+const mount=catalog=>context.window.StudioServices.mount(view,catalog,{dirty(){}});
+mount(data);
+assert.match(view.innerHTML,/<div class="service-list"><article[^>]+studio-direct/);
+assert.match(view.innerHTML,/data-service-action="publish-studio">/);
+(async()=>{
+  await view.onclick({target:{closest:()=>({dataset:{serviceAction:'publish-studio'}})}});
+  assert.match(view.innerHTML,/<option value="studio" selected>/);
+  mount({...data,read_only:true});
+  assert.match(view.innerHTML,/data-service-action="publish-studio" disabled/);
+  mount({...data,services:[{id:'one',protocol:'studio',name:'HAProxy Studio',enabled:true,backends:[]}]});
+  assert.doesNotMatch(view.innerHTML,/publish-studio/);
+  assert.match(view.innerHTML,/data-service-action="edit" data-id="one"/);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+'''
+        result=subprocess.run([node,'-e',script,str(source)],capture_output=True,text=True)
+        self.assertEqual(0,result.returncode,result.stderr)
+
     def test_existing_only_presets_are_hidden_for_new_services_and_remain_editable(self):
         node=os.environ.get('NODE_BINARY') or shutil.which('node')
         if not node:self.skipTest('Node optional')
