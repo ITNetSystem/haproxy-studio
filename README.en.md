@@ -89,7 +89,7 @@ The initial password is generated locally, never committed or printed in logs.
 
 An ordinary reinstall preserves the Studio configuration. Use `--skip-haproxy` to manage the proxy package separately, and `--system-haproxy` to use only configured APT repositories. Native apply mode needs
 privileges to read HAProxy dependencies, replace its config, and reload the service.
-Review these permissions before enabling writes. Start with `read_only: true`.
+When the installer sets up both HAProxy and Studio on a fresh Ubuntu server, it enables management after validating the HAProxy configuration and checking service health. Pass `--read-only` for a fresh monitoring installation. To enable management on an existing native installation, run `sudo sh scripts/install.sh --skip-haproxy --manage`.
 
 ## Configuration and portability
 

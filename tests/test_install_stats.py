@@ -22,6 +22,23 @@ class InstallStatsTests(unittest.TestCase):
         self.setup_stats = runpy.run_path(str(source))['setup_stats']
         self.scope = self.setup_stats.__globals__
 
+    def test_management_enabled_only_after_config_and_health_checks(self):
+        enable = self.scope['enable_management']
+        before = self.config.read_bytes()
+        with patch('haproxy_studio.startup.require_compatible') as compatible, patch('subprocess.run') as run:
+            run.side_effect = subprocess.CalledProcessError(1, ['haproxy', '-c'])
+            with self.assertRaises(subprocess.CalledProcessError):
+                enable(self.config)
+            self.assertEqual(before, self.config.read_bytes())
+            run.side_effect = None
+            run.reset_mock()
+            enable(self.config)
+        compatible.assert_called_with('/usr/sbin/haproxy')
+        self.assertEqual(['/usr/sbin/haproxy', '-c', '-f', str(self.haproxy)], run.call_args_list[0].args[0])
+        self.assertEqual(['systemctl', 'is-active', '--quiet', 'haproxy'], run.call_args_list[1].args[0])
+        self.assertFalse(json.loads(self.config.read_text())['read_only'])
+        self.assertEqual(self.original, self.haproxy.read_bytes())
+
     def test_existing_configured_socket_is_used_without_reload(self):
         self.haproxy.write_bytes(self.original.replace(b'    maxconn', b'    stats socket /run/local.sock level user\n    maxconn'))
         before = self.haproxy.read_bytes()

@@ -3,6 +3,8 @@ import http.client
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
+import runpy
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -10,7 +12,7 @@ import unittest
 from unittest.mock import patch
 from haproxy_studio.core import Engine, Conflict, mask, unmask, sections
 from haproxy_studio.settings import DEFAULTS, executable, load
-from haproxy_studio.web import Application
+from haproxy_studio.web import Application, StudioHTTPSServer
 VALID=b'global\n    maxconn 100\ndefaults\n    mode http\n    timeout connect 5s\n    timeout client 5s\n    timeout server 5s\nfrontend entry\n    bind 127.0.0.1:18080\n    default_backend app\nbackend app\n    server web 127.0.0.1:18081 check\n'
 class Tests(unittest.TestCase):
     def setUp(self):
@@ -63,6 +65,44 @@ class Tests(unittest.TestCase):
     def test_comments_not_parsed_as_live_servers(self):
         data=sections(VALID+b'#backend old\n#    server ignored 127.0.0.1:1\n')
         self.assertEqual(['entry'],[s['name'] for s in data if s['type']=='frontend']);self.assertEqual('web',data[-1]['servers'][0]['name'])
+    def test_direct_studio_settings_rotate_certificate_without_restarting_listener(self):
+        create = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/setup-config.py'))['create_certificate']
+        original, original_key = create(self.root / 'old', '127.0.0.1')
+        certs = self.root / 'certs'
+        certs.mkdir()
+        for name, address in [('new', '127.0.0.1'), ('other', '127.0.0.2')]:
+            leaf, key = create(self.root / name, address)
+            (certs / (name + '.pem')).write_bytes(Path(leaf).read_bytes() + Path(key).read_bytes())
+        config = self.root / 'studio.json'
+        self.settings.update(_config_path=str(config), public_url='https://127.0.0.1',
+                             tls_cert=original, tls_key=original_key, certificate_dir=str(certs))
+        config.write_text(json.dumps(self.settings))
+        app = Application(self.settings)
+        with StudioHTTPSServer(('127.0.0.1', 0), app.handler(), original, original_key) as server:
+            app.direct_server = server
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                before = config.read_bytes()
+                with self.assertRaisesRegex(ValueError, 'покрывать 127.0.0.1'):
+                    app.update_direct_service(dict(name='Панель', certificate='other.pem'))
+                self.assertEqual(before, config.read_bytes())
+                app.update_direct_service(dict(name='Панель', certificate='new.pem'))
+                saved = json.loads(config.read_bytes())
+                self.assertEqual('Панель', saved['studio_name'])
+                self.assertEqual('new.pem', saved['studio_certificate_label'])
+                self.assertEqual(0o600, Path(saved['tls_cert']).stat().st_mode & 0o777)
+                client = http.client.HTTPSConnection('127.0.0.1', server.server_port, timeout=3,
+                                                     context=ssl.create_default_context(cafile=str(certs / 'new.pem')))
+                try:
+                    client.request('GET', '/haproxy-admin/', headers={'Host': '127.0.0.1'})
+                    self.assertEqual(200, client.getresponse().status)
+                finally:
+                    client.close()
+            finally:
+                server.shutdown()
+                worker.join()
+
     def test_http_authentication_csrf_origin_and_logout(self):
         self.file.write_bytes(VALID+b'    stats auth admin:private-value\n')
         app=Application(self.settings);server=ThreadingHTTPServer(('127.0.0.1',0),app.handler());thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()

@@ -198,6 +198,28 @@ def setup_stats(path):
     print("Статистика HAProxy:", endpoint)
 
 
+def enable_management(path):
+    from haproxy_studio.settings import load
+    from haproxy_studio.startup import require_compatible
+
+    raw = path.read_bytes()
+    settings = load(path)
+    require_compatible(settings["haproxy_binary"])
+    command = [settings["haproxy_binary"], "-c", "-f", settings["config_file"]]
+    if settings.get("extra_config_dir"):
+        for file in sorted(Path(settings["extra_config_dir"]).glob("*.cfg")):
+            command += ["-f", str(file)]
+    subprocess.run(command, check=True)
+    if not settings["reload_command"] or not settings["health_command"]:
+        raise ValueError("Для режима управления настройте команды reload_command и health_command.")
+    subprocess.run(settings["health_command"], check=True)
+    if path.read_bytes() != raw:
+        raise ValueError("Настройки Studio изменились во время проверки.")
+    config = json.loads(raw)
+    config["read_only"] = False
+    write_settings(path, config)
+
+
 def main():
     command, *args = sys.argv[1:]
     if command == "address":
@@ -206,8 +228,11 @@ def main():
         configure(args[0], Path(args[1]), Path(args[2]))
     elif command == "stats":
         setup_stats(Path(args[0]))
+    elif command == "manage":
+        enable_management(Path(args[0]))
     elif command == "show":
         config = json.loads(Path(args[0]).read_text())
+        print("Режим:", "наблюдение" if config.get("read_only", True) else "управление")
         print("Адрес панели:", config.get("public_url", "http://127.0.0.1:9130").rstrip("/")
               + config.get("base_path", "/haproxy-admin").rstrip("/") + "/")
         print("Файл начального пароля:", Path(config.get("state_dir", "/var/lib/haproxy-studio")) / "initial-password")

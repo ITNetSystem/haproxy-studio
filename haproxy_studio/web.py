@@ -3,12 +3,15 @@ import hashlib
 import hmac
 import http.cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import mimetypes
 import os
 from pathlib import Path
 import secrets
+import ssl
 import subprocess
+import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
@@ -33,10 +36,69 @@ class Application:
         self.resources = Resources(self.engine)
         self.sessions, self.drafts, self.failures = {}, {}, []
         self.lock = threading.RLock()
+        self.direct_server = None
         auth = self.engine.state / 'auth.json'
         if not auth.exists():
             self.reset_password()
         self.accounts = Accounts(self.engine.state)
+
+    def update_direct_service(self, value):
+        if self.settings['read_only']:
+            raise PermissionError('Включите режим управления для изменения сервиса.')
+        if not self.direct_server:
+            raise ValueError('Прямой HTTPS-слушатель Studio недоступен.')
+        name = value.get('name')
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or not name.isprintable():
+            raise ValueError('Введите название сервиса длиной от 1 до 80 символов.')
+        path = self.settings.get('_config_path')
+        if not path:
+            raise ValueError('Для сохранения изменений требуется файл настроек Studio.')
+        path = Path(path)
+        with self.engine.lock:
+            raw = path.read_bytes()
+            config = json.loads(raw)
+            keys = ('bind', 'port', 'public_url', 'tls_cert', 'tls_key', 'studio_name', 'studio_certificate_label')
+            if any(config.get(key, self.settings.get(key)) != self.settings.get(key) for key in keys):
+                raise Conflict('Настройки Studio изменились на диске. Перезапустите панель.')
+            updates = {'studio_name': name.strip()}
+            if value.get('certificate'):
+                source = self.services.certificate_path(value['certificate'])
+                with tempfile.NamedTemporaryFile(prefix='studio-https-', suffix='.pem', dir=self.engine.state, delete=False) as copy:
+                    copy.write(source.read_bytes())
+                certificate = Path(copy.name)
+                try:
+                    context = self.direct_server.certificate_context(certificate, certificate)
+                    host = urlsplit(self.settings['public_url']).hostname
+                    try:
+                        ipaddress.ip_address(host)
+                        match = '-verify_ip'
+                    except ValueError:
+                        match = '-verify_hostname'
+                    checked = self.engine.command(['openssl', 'verify', '-partial_chain', '-trusted', str(certificate),
+                                                   '-purpose', 'sslserver', match, host, str(certificate)])
+                    if checked.returncode:
+                        raise ValueError(f'Сертификат прямого HTTPS должен быть действующим и покрывать {host}.')
+                    updates.update(tls_cert=str(certificate), tls_key=str(certificate), studio_certificate_label=source.name)
+                    self.save_direct_settings(path, raw, config, updates)
+                except ssl.SSLError as error:
+                    certificate.unlink(missing_ok=True)
+                    raise ValueError('PEM должен содержать сертификат и подходящий приватный ключ.') from error
+                except (Conflict, OSError, ValueError, subprocess.SubprocessError):
+                    if json.loads(path.read_bytes()).get('tls_cert') != str(certificate):
+                        certificate.unlink(missing_ok=True)
+                    raise
+                self.direct_server.context = context
+            else:
+                self.save_direct_settings(path, raw, config, updates)
+            self.engine.audit('studio-direct-update', name=updates['studio_name'])
+        return dict(ok=True, message='Настройки сервиса HAProxy Studio сохранены.')
+
+    def save_direct_settings(self, path, raw, config, updates):
+        if path.read_bytes() != raw:
+            raise Conflict('Настройки Studio изменились во время проверки.')
+        config.update(updates)
+        self.engine.atomic_write((json.dumps(config, ensure_ascii=False, indent=2) + '\n').encode(), path)
+        self.settings.update(updates)
 
     def reset_password(self):
         password, salt = secrets.token_urlsafe(24), secrets.token_bytes(16)
@@ -162,7 +224,8 @@ class Application:
                     if path == base + '/api/backends':
                         return self.reply(200, app.resources.backends(readonly))
                     if path == base + '/api/services':
-                        return self.reply(200, dict(app.services.catalog(), read_only=readonly))
+                        native_observer = app.settings['read_only'] and app.settings.get('_config_path') == '/etc/haproxy-studio/config.json'
+                        return self.reply(200, dict(app.services.catalog(), read_only=readonly, native_observer=native_observer))
                     if path == base + '/api/overview':
                         return self.reply(200, dict(app.engine.overview(), read_only=readonly))
                     if path == base + '/api/config':
@@ -286,6 +349,8 @@ class Application:
                     return self.reply(200,app.store_draft(checked,draft,key))
                 if path == base + '/api/services/registry/sync':
                     return self.reply(200,app.engine.registry.adopt(value.get('revision')))
+                if path == base + '/api/services/studio':
+                    return self.reply(200, app.update_direct_service(value))
                 if path == base + '/api/services/preview':
                     service=value.get('service', {})
                     from .services import clean as clean_services
@@ -316,12 +381,15 @@ class Application:
 
 class StudioHTTPSServer(ThreadingHTTPServer):
     def __init__(self, address, handler, certfile, keyfile):
-        import ssl
-
-        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.context.minimum_version = ssl.TLSVersion.TLSv1_2
-        self.context.load_cert_chain(certfile, keyfile)
+        self.context = self.certificate_context(certfile, keyfile)
         super().__init__(address, handler)
+
+    @staticmethod
+    def certificate_context(certfile, keyfile):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(certfile, keyfile, password=lambda: '')
+        return context
 
     def process_request_thread(self, request, client_address):
         try:
@@ -356,6 +424,7 @@ def main():
     with ExitStack() as listeners:
         if settings.get('tls_cert'):
             server = listeners.enter_context(StudioHTTPSServer(address, handler, settings['tls_cert'], settings['tls_key']))
+            app.direct_server = server
             proxy_host = studio_proxy_host(settings)
             if proxy_host:
                 proxy = listeners.enter_context(ThreadingHTTPServer((proxy_host, address[1]), handler))

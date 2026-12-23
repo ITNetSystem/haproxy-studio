@@ -2,18 +2,22 @@
 set -eu
 
 usage() {
-  printf '%s\n' 'sudo sh scripts/install.sh [--listen IPv4] [--system-haproxy] [--upgrade-haproxy | --skip-haproxy] [--setup-stats]' \
+  printf '%s\n' 'sudo sh scripts/install.sh [--listen IPv4] [--system-haproxy] [--upgrade-haproxy | --skip-haproxy] [--setup-stats] [--manage | --read-only]' \
     '  --listen IPv4      Адрес панели. 127.0.0.1 оставляет доступ через SSH-туннель.' \
     '  --system-haproxy   Только репозитории APT, уже настроенные на сервере.' \
     '  --upgrade-haproxy  Обновить установленный пакет HAProxy на Ubuntu без вопроса.' \
     '  --skip-haproxy     Не устанавливать и не обновлять пакет HAProxy.' \
-    '  --setup-stats      Подключить статистику HAProxy. При добавлении socket требуется reload.'
+    '  --setup-stats      Подключить статистику HAProxy. При добавлении socket требуется reload.' \
+    '  --manage           Включить управление после проверки HAProxy.' \
+    '  --read-only        При первой установке оставить режим наблюдения.'
 }
 
 listen=
 system_packages=no
 haproxy_action=ask
 setup_stats=no
+management=auto
+installed_haproxy=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --listen) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; listen=$2; shift ;;
@@ -21,6 +25,8 @@ while [ "$#" -gt 0 ]; do
     --upgrade-haproxy) haproxy_action=upgrade ;;
     --skip-haproxy) haproxy_action=skip ;;
     --setup-stats) setup_stats=yes ;;
+    --manage) management=yes ;;
+    --read-only) management=no ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -106,6 +112,7 @@ if [ "${ID:-}" = ubuntu ] && [ "$haproxy_action" != skip ]; then
     fi
     systemctl enable --now haproxy
     setup_stats=yes
+    installed_haproxy=yes
   fi
 fi
 
@@ -118,6 +125,13 @@ fi
 if [ "$setup_stats" = yes ]; then
   python3 "$source_dir/scripts/setup-config.py" stats "$config"
 fi
+if [ "$management" = yes ]; then
+  PYTHONPATH="$source_dir" python3 "$source_dir/scripts/setup-config.py" manage "$config"
+elif [ "$management" = auto ] && [ "$first_install" = yes ] && [ "$installed_haproxy" = yes ]; then
+  if ! PYTHONPATH="$source_dir" python3 "$source_dir/scripts/setup-config.py" manage "$config"; then
+    echo 'HAProxy не прошёл проверку. Studio запустится в режиме наблюдения.' >&2
+  fi
+fi
 install -m 644 "$source_dir/deploy/haproxy-studio.service" /etc/systemd/system/haproxy-studio.service
 systemctl daemon-reload
 if [ "$first_install" = yes ]; then
@@ -126,7 +140,7 @@ if [ "$first_install" = yes ]; then
   else
     echo 'После настройки HAProxy запустите панель командой sudo systemctl enable --now haproxy-studio.'
   fi
-elif [ -n "$listen" ] || [ "$setup_stats" = yes ]; then
+elif [ -n "$listen" ] || [ "$setup_stats" = yes ] || [ "$management" = yes ]; then
   systemctl restart haproxy-studio
 else
   echo 'Файлы Studio обновлены. Для загрузки обновления выполните sudo systemctl restart haproxy-studio.'
