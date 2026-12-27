@@ -4,6 +4,27 @@ from haproxy_studio.exchange_groups import groups
 from haproxy_studio.services import clean
 
 class ExchangeMailTests(ServicesFixture):
+    def test_smtps_and_submission_can_use_same_internal_port(self):
+        value=self.data('exchange')
+        value['domain_bindings']=[dict(domains=['app.example.test'],certificate='leaf.pem',
+                                       primary=True,services=['https','smtps','submission'])]
+        value['exchange_mail']=[
+            self.data('smtps',port=465,tls_mode='terminate',upstream_tls=False,exchange_inherit_pool=True),
+            self.data('submission',port=587,tls_mode='plain',exchange_inherit_pool=True),
+        ]
+        for mail in value['exchange_mail']:
+            mail['backends'][0]['port']=587
+        checked,draft=preview(self.manager,value,self.engine.snapshot()[1])
+        self.assertTrue(checked['ok'],checked['output'])
+        _,models=clean(draft['raw'])
+        smtps=next(m for m in models if m['protocol']=='smtps')
+        submission=next(m for m in models if m['protocol']=='submission')
+        self.assertEqual((465,587),(smtps['port'],submission['port']))
+        self.assertEqual({587},{s['port'] for m in (smtps,submission) for s in m['backends']})
+        self.assertFalse(smtps['upstream_tls'])
+        self.assertIn(b':465 ssl crt ',draft['raw'])
+        self.assertIn(b'bind 0.0.0.0:587\n',draft['raw'])
+
     def test_bundle_create_edit_disable_delete_and_single_card(self):
         value=self.data('exchange',name='Company Exchange')
         value['exchange_mail']=[self.data(p,name=p.upper(),domain='',sni_routing=True,sni_domains=['app.example.test'],tls_mode='passthrough',redirect=False) for p in ('imaps','smtps')]
