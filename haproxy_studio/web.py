@@ -1,4 +1,5 @@
 from contextlib import ExitStack
+import errno
 import hashlib
 import hmac
 import http.cookies
@@ -423,7 +424,13 @@ def main():
     handler = app.handler()
     with ExitStack() as listeners:
         if settings.get('tls_cert'):
-            server = listeners.enter_context(StudioHTTPSServer(address, handler, settings['tls_cert'], settings['tls_key']))
+            try:
+                server = listeners.enter_context(StudioHTTPSServer(address, handler, settings['tls_cert'], settings['tls_key']))
+            except OSError as error:
+                if error.errno == errno.EADDRNOTAVAIL:
+                    raise SystemExit(f'Studio не может слушать {address[0]}:{address[1]}. Если IP сервера изменился, '
+                                     'обновите адрес через scripts/install.sh --skip-haproxy --listen НОВЫЙ_IP.') from error
+                raise
             app.direct_server = server
             proxy_host = studio_proxy_host(settings)
             if proxy_host:

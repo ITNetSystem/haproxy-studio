@@ -29,7 +29,17 @@ function directStudioCard(){
  if(!studio?.direct_https||data.services.some(m=>m.protocol==='studio'))return '';
  const address=new URL(studio.public_url);
  const fields=[{kind:'Сервис',value:studio.name},{kind:'Адрес',value:address.hostname},{kind:'Порт',value:String(studio.port)}];
- return `<article class="service-item service-card" data-service-key="studio-direct" data-service-search="${esc(JSON.stringify(fields))}"><div class="service-heading"><div class="service-title"><h3>${esc(studio.name)}</h3></div><p class="small">HAProxy Studio · прямой HTTPS</p></div><div class="service-actions"><button data-service-action="edit-studio"${data.read_only?' disabled':''}>Изменить</button></div><div class="service-addresses"><span class="service-domains">${esc(address.host)}</span></div><details class="service-connections"><summary>TLS и сертификат</summary><p>${esc(studio.certificate)} · TLS на Studio</p></details></article>`;
+ const listener=`${studio.bind}:${studio.port}`;
+ const ok='<span class="badge good">ОК</span>';
+ return `<article class="service-item service-card" data-service-key="studio-direct" data-service-search="${esc(JSON.stringify(fields))}">
+ <div class="service-heading"><div class="service-title"><h3>${esc(studio.name)}</h3>${ok}</div><p class="small">HAProxy Studio — эта панель · прямой HTTPS</p></div>
+ <div class="service-actions"><button data-service-action="edit-studio"${data.read_only?' disabled':''}>Изменить</button></div>
+ <div class="service-addresses"><span class="service-domains">${esc(address.host)}</span></div>
+ <details class="service-availability" data-disclosure-key="service-servers:studio-direct"><summary><span class="availability-label">Серверы и проверки · 1</span></summary>
+ <div class="service-check-list"><details class="publication-server" data-disclosure-key="service-server:studio-direct"><summary><strong class="mono">${esc(studio.bind)}</strong> ${ok}</summary>
+ <div class="server-protocol-checks"><div><span>Studio · прямой HTTPS</span><span class="mono">${esc(studio.port)}</span>${ok}</div></div></details></div></details>
+ <details class="service-connections" data-disclosure-key="service-tls:studio-direct"><summary>TLS, сертификаты и слушатели</summary>
+ <ul class="service-listeners"><li><strong>HTTPS · порт ${esc(studio.port)}</strong><span class="mono">${esc(listener)}</span><span>TLS на Studio</span><code>${esc(studio.certificate)}</code></li></ul></details></article>`;
 }
 function studioCertificateOptions(){
  return `<option value="">Оставить текущий · ${esc(data.studio.certificate)}</option>`+

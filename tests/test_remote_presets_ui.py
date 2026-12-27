@@ -22,6 +22,8 @@ const mount=catalog=>context.window.StudioServices.mount(view,catalog,{dirty(){}
 mount(data);
 assert.match(view.innerHTML,/<div class="service-list"><article[^>]+studio-direct/);
 assert.match(view.innerHTML,/data-service-action="edit-studio">Изменить/);
+assert.match(view.innerHTML,/Серверы и проверки · 1/);
+assert.match(view.innerHTML,/TLS, сертификаты и слушатели/);
 (async()=>{
   await view.onclick({target:{closest:()=>({dataset:{serviceAction:'edit-studio'}})}});
   assert.match(view.innerHTML,/name="name" value="Панель"/);

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlsplit
 
 LOOPBACK = "127.0.0.1"
 IGNORED_INTERFACES = ("docker", "veth", "br-", "virbr")
@@ -69,16 +70,27 @@ def create_certificate(state, address):
 def configure(address, path, template):
     existing = path.is_file()
     config = json.loads((path if existing else template).read_text())
+    old_bind = config.get("bind", LOOPBACK)
+    if existing and address == old_bind:
+        return
+    origin = urlsplit(config.get("public_url", ""))
+    keep_origin = existing and origin.scheme == "https" and origin.hostname not in (old_bind, LOOPBACK, "localhost")
     config["bind"] = address
     port = config.get("port", 9130)
     if address == LOOPBACK:
-        config["public_url"] = f"http://{address}:{port}"
+        if not keep_origin:
+            config["public_url"] = f"http://{address}:{port}"
         config.pop("tls_cert", None)
         config.pop("tls_key", None)
+        config.pop("studio_certificate_label", None)
     else:
         state = Path(config.get("state_dir", "/var/lib/haproxy-studio"))
-        config["tls_cert"], config["tls_key"] = create_certificate(state, address)
-        config["public_url"] = f"https://{address}:{port}"
+        old_local_certificate = str(state / ("https-" + old_bind) / "cert.pem")
+        if not keep_origin or not config.get("tls_key") or config.get("tls_cert") in (None, old_local_certificate):
+            config["tls_cert"], config["tls_key"] = create_certificate(state, address)
+            config.pop("studio_certificate_label", None)
+        if not keep_origin:
+            config["public_url"] = f"https://{address}:{port}"
     if not existing:
         packaged_socket = Path("/run/haproxy/admin.sock")
         if packaged_socket.is_socket():

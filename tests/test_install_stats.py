@@ -39,6 +39,29 @@ class InstallStatsTests(unittest.TestCase):
         self.assertFalse(json.loads(self.config.read_text())['read_only'])
         self.assertEqual(self.original, self.haproxy.read_bytes())
 
+    def test_move_direct_listener_updates_ip_origin_and_certificate(self):
+        config = dict(bind='192.0.2.10', port=9130, public_url='https://192.0.2.10:9130',
+                      studio_name='Панель', tls_cert='/old/cert.pem', tls_key='/old/key.pem',
+                      studio_certificate_label='previous.pem', read_only=False)
+        self.config.write_text(json.dumps(config))
+        with patch.dict(self.scope, create_certificate=lambda state, address: (address + '.crt', address + '.key')):
+            self.scope['configure']('192.0.2.20', self.config, self.config)
+        actual = json.loads(self.config.read_text())
+        self.assertEqual('https://192.0.2.20:9130', actual['public_url'])
+        self.assertEqual('192.0.2.20.crt', actual['tls_cert'])
+        self.assertEqual('Панель', actual['studio_name'])
+        self.assertFalse(actual['read_only'])
+        self.assertNotIn('studio_certificate_label', actual)
+
+    def test_move_listener_keeps_existing_https_origin(self):
+        config = dict(bind='192.0.2.10', public_url='https://studio.example.test',
+                      tls_cert='/custom/cert.pem', tls_key='/custom/key.pem')
+        self.config.write_text(json.dumps(config))
+        self.scope['configure']('192.0.2.20', self.config, self.config)
+        self.assertEqual(dict(config, bind='192.0.2.20'), json.loads(self.config.read_text()))
+        self.scope['configure']('127.0.0.1', self.config, self.config)
+        self.assertEqual(dict(bind='127.0.0.1', public_url=config['public_url']), json.loads(self.config.read_text()))
+
     def test_existing_configured_socket_is_used_without_reload(self):
         self.haproxy.write_bytes(self.original.replace(b'    maxconn', b'    stats socket /run/local.sock level user\n    maxconn'))
         before = self.haproxy.read_bytes()
