@@ -42,6 +42,8 @@ class ServicesTests(ServicesFixture):
     def test_studio_direct_https_publication_uses_loopback_http(self):
         data = self.data('studio')
         data.pop('backends')
+        data['domain_bindings'] = [dict(domains=['app.example.test'], certificate='leaf.pem',
+                                        primary=True, services=['https'])]
         origin = 'https://192.0.2.10:9130'
         self.settings.update(bind='192.0.2.10', tls_cert='direct.crt', public_url=origin)
         Path(self.settings['_config_path']).write_text(json.dumps(dict(public_url=origin)))
@@ -51,6 +53,7 @@ class ServicesTests(ServicesFixture):
         self.assertEqual(b'127.0.0.1:9130', server[2])
         self.assertIn(b'check', server)
         self.assertNotIn(b'ssl', server)
+        self.assertIn(b'ssl crt ' + str(self.certs / 'leaf.pem').encode(), draft['raw'])
         self.assertEqual('https://app.example.test', draft['studio_origin']['origin'])
         with self.assertRaisesRegex(ValueError, 'локальный HTTP'):
             self.preview(dict(data, backends=[dict(host='192.0.2.10', port=9130)]))
