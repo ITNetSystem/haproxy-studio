@@ -38,6 +38,7 @@ class Application:
         self.sessions, self.drafts, self.failures = {}, {}, []
         self.lock = threading.RLock()
         self.direct_server = None
+        self.proxy_server = None
         auth = self.engine.state / 'auth.json'
         if not auth.exists():
             self.reset_password()
@@ -100,6 +101,51 @@ class Application:
         config.update(updates)
         self.engine.atomic_write((json.dumps(config, ensure_ascii=False, indent=2) + '\n').encode(), path)
         self.settings.update(updates)
+
+    def remove_generated_https(self, via_proxy, confirmed):
+        from .selfpublish import generated_certificate_files, managed_proxy_publication, probe
+
+        if self.settings['read_only'] or not via_proxy:
+            raise PermissionError('Войдите администратором через HTTPS-публикацию HAProxy.')
+        if confirmed is not True:
+            raise ValueError('Подтвердите отключение прямого HTTPS и удаление сертификата.')
+        with self.engine.lock:
+            files = generated_certificate_files(self.engine)
+            if not files or not self.direct_server or not managed_proxy_publication(self.engine):
+                raise ValueError('Нужны сгенерированный сертификат и действующая публикация Studio через HAProxy.')
+            if any(self.resources.certificate_references(str(file.resolve())) for file in files):
+                raise ValueError('Файлы прямого HTTPS используются в конфигурации HAProxy.')
+            path = self.settings.get('_config_path')
+            if not path:
+                raise ValueError('Для отключения прямого HTTPS требуется файл настроек Studio.')
+            path = Path(path)
+            raw = path.read_bytes()
+            config = json.loads(raw)
+            keys = ('bind', 'port', 'public_url', 'base_path', 'tls_cert', 'tls_key')
+            if any(config.get(key, self.settings[key]) != self.settings[key] for key in keys):
+                raise Conflict('Настройки Studio изменились на диске. Перезапустите панель.')
+            probe(self.engine)
+            if path.read_bytes() != raw:
+                raise Conflict('Настройки Studio изменились во время проверки.')
+            config['bind'] = '127.0.0.1'
+            for key in ('tls_cert', 'tls_key', 'studio_certificate_label'):
+                config.pop(key, None)
+            self.engine.atomic_write((json.dumps(config, ensure_ascii=False, indent=2) + '\n').encode(), path)
+            self.settings['bind'] = config['bind']
+            for key in ('tls_cert', 'tls_key', 'studio_certificate_label'):
+                self.settings.pop(key, None)
+            self.direct_server.shutdown()
+            self.direct_server.server_close()
+            self.direct_server = None
+            for file in files:
+                file.unlink(missing_ok=True)
+            try:
+                files[0].parent.rmdir()
+            except OSError as error:
+                if error.errno not in (errno.ENOENT, errno.ENOTEMPTY):
+                    raise
+            self.engine.audit('studio-generated-certificate-deleted')
+        return dict(ok=True, message='Прямой HTTPS отключён. Сгенерированный сертификат и ключ удалены.')
 
     def reset_password(self):
         password, salt = secrets.token_urlsafe(24), secrets.token_bytes(16)
@@ -191,6 +237,11 @@ class Application:
                     self.reply(400, dict(error=str(error)[:1000]))
                 except (OSError, subprocess.SubprocessError):
                     self.reply(503, dict(error='Операция не завершена. Проверьте настройки установки и состояние службы.'))
+            def via_studio_proxy(self):
+                return (self.server is app.proxy_server
+                        and self.client_address[0]=='127.0.0.1'
+                        and self.headers.get('X-Forwarded-Proto')=='https')
+
             def do_GET(self):
                 self.guarded(self.get)
             def get(self):
@@ -235,7 +286,14 @@ class Application:
                     if path == base + '/api/history':
                         return self.reply(200, app.engine.history())
                     if path == base + '/api/certificates':
-                        return self.reply(200, app.resources.certificates(readonly))
+                        result = app.resources.certificates(readonly)
+                        if result.get('studio_https'):
+                            from .selfpublish import generated_certificate_files, managed_proxy_publication
+                            generated = bool(generated_certificate_files(app.engine))
+                            result['studio_https'].update(generated=generated,
+                                can_delete=generated and not readonly and self.via_studio_proxy()
+                                and managed_proxy_publication(app.engine))
+                        return self.reply(200, result)
                     return self.reply(404, dict(error='Раздел не найден.'))
                 suffix = path[len(base):] if path.startswith(base) else None
                 names = {'/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/manrope.ttf': 'manrope.ttf', '/manrope-OFL.txt': 'manrope-OFL.txt', '/preserve.js': 'preserve.js', '/import.js': 'import.js', '/services.js': 'services.js', '/certificate-upload.js': 'certificate-upload.js', '/publication-domains.js': 'publication-domains.js', '/import-settings.js': 'import-settings.js', '/exchange.js': 'exchange.js', '/admin.js': 'admin.js', '/lists.js': 'lists.js', '/service-tls.js': 'service-tls.js', '/service-cards.js': 'service-cards.js', '/disclosures.js': 'disclosures.js'}
@@ -318,6 +376,8 @@ class Application:
                     return self.reply(200,app.store_draft(checked,draft,key))
                 if path == base + '/api/certificates/manage':
                     return self.reply(200, app.resources.manage_certificate(value))
+                if path == base + '/api/certificates/studio/delete':
+                    return self.reply(200, app.remove_generated_https(self.via_studio_proxy(), value.get('confirm')))
                 if path == base + '/api/backends/preview-edit':
                     checked,draft=app.resources.edit_pool(value)
                     return self.reply(200,app.store_draft(checked,draft,key))
@@ -435,8 +495,10 @@ def main():
             proxy_host = studio_proxy_host(settings)
             if proxy_host:
                 proxy = listeners.enter_context(ThreadingHTTPServer((proxy_host, address[1]), handler))
-                threading.Thread(target=proxy.serve_forever, daemon=True).start()
-                listeners.callback(proxy.shutdown)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                listeners.callback(server.shutdown)
+                app.proxy_server = proxy
+                server = proxy
         else:
             server = listeners.enter_context(ThreadingHTTPServer(address, handler))
         notify_ready()

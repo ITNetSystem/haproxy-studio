@@ -8,6 +8,31 @@ from urllib.parse import urlsplit
 from .core import Conflict
 from .settings import studio_proxy_host
 
+def generated_certificate_files(engine):
+    settings=engine.settings
+    directory=engine.state/('https-'+settings['bind'])
+    files=(directory/'cert.pem',directory/'key.pem')
+    if directory.is_symlink() or tuple(settings.get(k) for k in ('tls_cert','tls_key'))!=tuple(map(str,files)):
+        return ()
+    return files if all(p.is_file() and not p.is_symlink() for p in files) else ()
+
+def managed_proxy_publication(engine):
+    from .services import clean
+    public=urlsplit(engine.settings['public_url'])
+    if public.scheme!='https' or studio_proxy_host(engine.settings)!='127.0.0.1':
+        return False
+    try:
+        _, models=clean(engine.snapshot()[0])
+    except ValueError:
+        return False
+    return any(m['protocol']=='studio' and m['enabled'] and m['domain']==public.hostname
+               and m['tls_mode']=='terminate'
+               and m['port']==(public.port or 443) and m['path']==(engine.settings['base_path'] or '/')
+               and len(m['backends'])==1 and m['backends'][0]['host']=='127.0.0.1'
+               and local_target(engine.settings,m) and not m['upstream_tls']
+               and not m['strip_prefix'] and not m['proxy_protocol'] and not m.get('host_override')
+               for m in models)
+
 def local_target(settings,model):
     servers=model.get('backends',[])
     if len(servers)!=1 or servers[0]['port']!=settings['port']:return False
