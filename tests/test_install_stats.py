@@ -53,6 +53,17 @@ class InstallStatsTests(unittest.TestCase):
         self.assertFalse(actual['read_only'])
         self.assertNotIn('studio_certificate_label', actual)
 
+    def test_backup_listener_keeps_the_published_address(self):
+        config=dict(bind='127.0.0.1',public_url='https://studio.example.test',read_only=False)
+        self.config.write_text(json.dumps(config))
+        with patch.dict(self.scope, create_certificate=lambda state,address:(address+'.crt',address+'.key')):
+            self.scope['configure']('192.0.2.20',self.config,self.config,backup=True)
+        actual=json.loads(self.config.read_text())
+        self.assertEqual('192.0.2.20',actual['bind'])
+        self.assertEqual(config['public_url'],actual['public_url'])
+        self.assertTrue(actual['backup_https'])
+        self.assertEqual('192.0.2.20.crt',actual['tls_cert'])
+
     def test_move_listener_keeps_existing_https_origin(self):
         config = dict(bind='192.0.2.10', public_url='https://studio.example.test',
                       tls_cert='/custom/cert.pem', tls_key='/custom/key.pem')

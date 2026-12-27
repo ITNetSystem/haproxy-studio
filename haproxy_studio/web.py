@@ -20,7 +20,7 @@ from . import __version__
 from .core import Engine, Conflict, mask
 from .resources import Resources
 from .accounts import Accounts
-from .settings import load, studio_proxy_host
+from .settings import backup_https_origin, load, studio_proxy_host
 from .startup import diagnostics, notify_ready
 from .services import ServiceManager
 from .certificates import upload as upload_certificate
@@ -70,7 +70,7 @@ class Application:
                 certificate = Path(copy.name)
                 try:
                     context = self.direct_server.certificate_context(certificate, certificate)
-                    host = urlsplit(self.settings['public_url']).hostname
+                    host = urlsplit(backup_https_origin(self.settings) or self.settings['public_url']).hostname
                     try:
                         ipaddress.ip_address(host)
                         match = '-verify_ip'
@@ -128,11 +128,11 @@ class Application:
             if path.read_bytes() != raw:
                 raise Conflict('Настройки Studio изменились во время проверки.')
             config['bind'] = '127.0.0.1'
-            for key in ('tls_cert', 'tls_key', 'studio_certificate_label'):
+            for key in ('tls_cert', 'tls_key', 'studio_certificate_label', 'backup_https'):
                 config.pop(key, None)
             self.engine.atomic_write((json.dumps(config, ensure_ascii=False, indent=2) + '\n').encode(), path)
             self.settings['bind'] = config['bind']
-            for key in ('tls_cert', 'tls_key', 'studio_certificate_label'):
+            for key in ('tls_cert', 'tls_key', 'studio_certificate_label', 'backup_https'):
                 self.settings.pop(key, None)
             self.direct_server.shutdown()
             self.direct_server.server_close()
@@ -176,8 +176,6 @@ class Application:
     def handler(self):
         app = self
         base = self.settings['base_path']
-        origin = self.settings['public_url']
-        host = urlsplit(origin).netloc
         class Handler(BaseHTTPRequestHandler):
             server_version = 'HAProxyStudio'
             sys_version = ''
@@ -197,7 +195,18 @@ class Application:
                     self.send_header('Set-Cookie', cookie)
                 self.end_headers()
                 self.wfile.write(payload)
-            def session(self):
+            def request_origin(self):
+                host = self.headers.get('Host')
+                public = app.settings['public_url']
+                if host == urlsplit(public).netloc:
+                    return public
+                if self.server is app.direct_server:
+                    backup = backup_https_origin(app.settings)
+                    if backup and host == urlsplit(backup).netloc:
+                        return backup
+                return None
+
+            def session(self, origin):
                 cookie = http.cookies.SimpleCookie()
                 try:
                     cookie.load(self.headers.get('Cookie', ''))
@@ -206,6 +215,8 @@ class Application:
                     return None, None
                 with app.lock:
                     value = app.sessions.get(key)
+                    if value and value['origin'] != origin:
+                        return None, None
                     user = app.accounts.get(value['user']['id']) if value else None
                     if value and value['expires'] > time.time() and user and user['enabled'] and user['generation'] == value['user']['generation']:
                         value['user'] = user
@@ -245,13 +256,12 @@ class Application:
             def do_GET(self):
                 self.guarded(self.get)
             def get(self):
-                origin=app.settings['public_url']
-                host=urlsplit(origin).netloc
                 path = urlsplit(self.path).path
                 if path == base + '/api/health':
                     return self.reply(200, dict(ok=True))
-                if self.headers.get('Host') != host:
-                    return self.reply(403, dict(error='Адрес не совпадает с public_url.'))
+                origin = self.request_origin()
+                if origin is None:
+                    return self.reply(403, dict(error='Адрес не совпадает с настроенным адресом Studio.'))
                 if base and path == base:
                     query=urlsplit(self.path).query
                     self.send_response(302)
@@ -260,7 +270,7 @@ class Application:
                     self.send_header('Cache-Control','no-store')
                     self.end_headers()
                     return
-                key, session = self.session()
+                key, session = self.session(origin)
                 if path == base + '/api/session':
                     return self.reply(200, dict(authenticated=bool(session), csrf=session['csrf'] if session else None, user=session['user'] if session else None))
                 if path.startswith(base + '/api/'):
@@ -307,12 +317,9 @@ class Application:
             def do_POST(self):
                 self.guarded(self.post)
             def post(self):
-                origin=app.settings['public_url']
-                host=urlsplit(origin).netloc
-                if self.headers.get('Host') != host or self.headers.get('Origin') != origin:
-                    return self.reply(403, dict(error='Откройте панель по её основному адресу.'))
-                origin=app.settings['public_url']
-                host=urlsplit(origin).netloc
+                origin = self.request_origin()
+                if origin is None or self.headers.get('Origin') != origin:
+                    return self.reply(403, dict(error='Откройте панель по настроенному HTTPS-адресу.'))
                 path = urlsplit(self.path).path
                 value = self.data()
                 if path == base + '/api/login':
@@ -332,12 +339,12 @@ class Application:
                         now = time.time()
                         for old in [k for k, v in app.sessions.items() if v['expires'] < now]:
                             app.sessions.pop(old, None)
-                        app.sessions[key] = dict(csrf=csrf, expires=now + 28800, user=user)
+                        app.sessions[key] = dict(csrf=csrf, expires=now + 28800, user=user, origin=origin)
                         app.failures.clear()
                     secure = '; Secure' if origin.startswith('https:') else ''
                     app.engine.audit('login')
                     return self.reply(200, dict(ok=True, csrf=csrf, user=user), cookie=f'studio_session={key}; Path={base}/; HttpOnly; SameSite=Strict; Max-Age=28800{secure}')
-                key, session = self.session()
+                key, session = self.session(origin)
                 if not session:
                     return self.reply(401, dict(error='Войдите в панель.'))
                 if not hmac.compare_digest(self.headers.get('X-CSRF-Token', ''), session['csrf']):
@@ -487,18 +494,25 @@ def main():
             try:
                 server = listeners.enter_context(StudioHTTPSServer(address, handler, settings['tls_cert'], settings['tls_key']))
             except OSError as error:
-                if error.errno == errno.EADDRNOTAVAIL:
+                if backup_https_origin(settings):
+                    print(f'Резервный HTTPS на {address[0]}:{address[1]} недоступен: {error}. '
+                          'Запускаю локальный HTTP для HAProxy.', flush=True)
+                    server = listeners.enter_context(ThreadingHTTPServer(('127.0.0.1', address[1]), handler))
+                    app.proxy_server = server
+                elif error.errno == errno.EADDRNOTAVAIL:
                     raise SystemExit(f'Studio не может слушать {address[0]}:{address[1]}. Если IP сервера изменился, '
                                      'обновите адрес через scripts/install.sh --skip-haproxy --listen НОВЫЙ_IP.') from error
-                raise
-            app.direct_server = server
-            proxy_host = studio_proxy_host(settings)
-            if proxy_host:
-                proxy = listeners.enter_context(ThreadingHTTPServer((proxy_host, address[1]), handler))
-                threading.Thread(target=server.serve_forever, daemon=True).start()
-                listeners.callback(server.shutdown)
-                app.proxy_server = proxy
-                server = proxy
+                else:
+                    raise
+            else:
+                app.direct_server = server
+                proxy_host = studio_proxy_host(settings)
+                if proxy_host:
+                    proxy = listeners.enter_context(ThreadingHTTPServer((proxy_host, address[1]), handler))
+                    threading.Thread(target=server.serve_forever, daemon=True).start()
+                    listeners.callback(server.shutdown)
+                    app.proxy_server = proxy
+                    server = proxy
         else:
             server = listeners.enter_context(ThreadingHTTPServer(address, handler))
         notify_ready()

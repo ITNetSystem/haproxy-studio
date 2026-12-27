@@ -2,8 +2,9 @@
 set -eu
 
 usage() {
-  printf '%s\n' 'sudo sh scripts/install.sh [--listen IPv4] [--system-haproxy] [--upgrade-haproxy | --skip-haproxy] [--setup-stats] [--manage | --read-only]' \
+  printf '%s\n' 'sudo sh scripts/install.sh [--listen IPv4 | --backup-ip IPv4] [--system-haproxy] [--upgrade-haproxy | --skip-haproxy] [--setup-stats] [--manage | --read-only]' \
     '  --listen IPv4      Адрес панели. 127.0.0.1 оставляет доступ через SSH-туннель.' \
+    '  --backup-ip IPv4   Добавить прямой HTTPS по IP к существующему HTTPS-адресу панели.' \
     '  --system-haproxy   Только репозитории APT, уже настроенные на сервере.' \
     '  --upgrade-haproxy  Обновить установленный пакет HAProxy на Ubuntu без вопроса.' \
     '  --skip-haproxy     Не устанавливать и не обновлять пакет HAProxy.' \
@@ -13,6 +14,7 @@ usage() {
 }
 
 listen=
+backup_ip=no
 system_packages=no
 haproxy_action=ask
 setup_stats=no
@@ -20,7 +22,11 @@ management=auto
 installed_haproxy=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --listen) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; listen=$2; shift ;;
+    --listen|--backup-ip)
+      [ "$#" -ge 2 ] && [ -z "$listen" ] || { usage >&2; exit 2; }
+      if [ "$1" = --backup-ip ]; then backup_ip=yes; fi
+      listen=$2
+      shift ;;
     --system-haproxy) system_packages=yes ;;
     --upgrade-haproxy) haproxy_action=upgrade ;;
     --skip-haproxy) haproxy_action=skip ;;
@@ -41,6 +47,10 @@ source_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 config=/etc/haproxy-studio/config.json
 first_install=no
 if [ ! -f "$config" ]; then first_install=yes; fi
+if [ "$backup_ip" = yes ] && [ "$first_install" = yes ]; then
+  echo 'Сначала установите Studio и настройте основной HTTPS-адрес панели.' >&2
+  exit 1
+fi
 
 if [ -r /etc/os-release ]; then
   . /etc/os-release
@@ -120,7 +130,7 @@ install -d -m 755 /opt/haproxy-studio /etc/haproxy-studio
 install -d -m 700 /var/lib/haproxy-studio
 cp -R "$source_dir/haproxy_studio" /opt/haproxy-studio/
 if [ -n "$listen" ]; then
-  python3 "$source_dir/scripts/setup-config.py" configure "$listen" "$config" "$source_dir/config.example.json"
+  python3 "$source_dir/scripts/setup-config.py" configure "$listen" "$config" "$source_dir/config.example.json" "$backup_ip"
 fi
 if [ "$setup_stats" = yes ]; then
   python3 "$source_dir/scripts/setup-config.py" stats "$config"

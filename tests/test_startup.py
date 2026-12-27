@@ -58,8 +58,9 @@ class StartupTests(unittest.TestCase):
                 free.bind(('127.0.0.1', 0))
                 port = free.getsockname()[1]
             host = f'{interface}:{port}'
+            public = 'https://studio.example.test'
             settings = dict(DEFAULTS, state_dir=str(root / 'state'), read_only=True, bind=interface,
-                            port=port, public_url='https://' + host, tls_cert=cert, tls_key=key)
+                            port=port, public_url=public, tls_cert=cert, tls_key=key, backup_https=True)
             config.write_text(json.dumps(settings))
             receiver = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             receiver.bind(str(root / 'notify'))
@@ -70,19 +71,71 @@ class StartupTests(unittest.TestCase):
             try:
                 self.assertIn(b'READY=1', receiver.recv(4096))
                 context = ssl.create_default_context(cafile=cert)
-                for connect in (lambda: http.client.HTTPSConnection(interface, port, context=context, timeout=3),
-                                lambda: http.client.HTTPConnection('127.0.0.1', port, timeout=3)):
-                    for request_host, status in ((host, 200), ('other.example.test', 403)):
+                direct = lambda: http.client.HTTPSConnection(interface, port, context=context, timeout=3)
+                proxy = lambda: http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+                for connect, hosts in ((direct, ((host, 200), ('other.example.test', 403))),
+                                       (proxy, ((host, 403), ('studio.example.test', 200)))):
+                    for request_host, status in hosts:
                         client = connect()
                         try:
                             client.request('GET', '/haproxy-admin/', headers={'Host': request_host})
                             self.assertEqual(status, client.getresponse().status)
                         finally:
                             client.close()
+                password = (root/'state/initial-password').read_text().strip()
+                for origin, status in ((public, 403), ('https://' + host, 200)):
+                    client = direct()
+                    try:
+                        client.request('POST', '/haproxy-admin/api/login', json.dumps(dict(username='admin', password=password)),
+                                       {'Host': host, 'Origin': origin, 'Content-Type': 'application/json'})
+                        response = client.getresponse()
+                        self.assertEqual(status, response.status)
+                        if status == 200:
+                            cookie = response.getheader('Set-Cookie')
+                            self.assertIn('; Secure', cookie)
+                            self.assertNotIn('Domain=', cookie)
+                    finally:
+                        client.close()
+                client = proxy()
+                try:
+                    client.request('GET', '/haproxy-admin/api/session', headers={'Host':'studio.example.test',
+                                    'Cookie':cookie.split(';',1)[0]})
+                    self.assertFalse(json.loads(client.getresponse().read())['authenticated'])
+                finally:
+                    client.close()
             finally:
                 process.terminate()
                 process.communicate(timeout=5)
                 receiver.close()
+
+    def test_unavailable_backup_https_keeps_http_for_haproxy(self):
+        import http.client
+
+        with tempfile.TemporaryDirectory() as folder, socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as receiver:
+            root=Path(folder)
+            with socket.socket() as free:
+                free.bind(('127.0.0.1',0))
+                port=free.getsockname()[1]
+            config=root/'settings.json'
+            config.write_text(json.dumps(dict(DEFAULTS,state_dir=str(root/'state'),bind='127.0.0.2',
+                port=port,public_url='https://studio.example.test',backup_https=True,
+                tls_cert=str(root/'missing.pem'),tls_key=str(root/'missing.key'))))
+            receiver.bind(str(root/'notify'))
+            receiver.settimeout(10)
+            env=dict(os.environ,STUDIO_CONFIG=str(config),NOTIFY_SOCKET=str(root/'notify'))
+            process=subprocess.Popen([sys.executable,'-m','haproxy_studio'],env=env,
+                                     stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            try:
+                self.assertIn(b'READY=1',receiver.recv(4096))
+                client=http.client.HTTPConnection('127.0.0.1',port,timeout=3)
+                try:
+                    client.request('GET','/haproxy-admin/',headers={'Host':'studio.example.test'})
+                    self.assertEqual(200,client.getresponse().status)
+                finally:
+                    client.close()
+            finally:
+                process.terminate()
+                process.communicate(timeout=5)
 
     def test_check_is_nonmutating_and_does_not_print_password(self):
         with tempfile.TemporaryDirectory() as folder:

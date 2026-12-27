@@ -67,14 +67,16 @@ def create_certificate(state, address):
     return str(target / "cert.pem"), str(target / "key.pem")
 
 
-def configure(address, path, template):
+def configure(address, path, template, backup=False):
     existing = path.is_file()
     config = json.loads((path if existing else template).read_text())
     old_bind = config.get("bind", LOOPBACK)
-    if existing and address == old_bind:
-        return
     origin = urlsplit(config.get("public_url", ""))
     keep_origin = existing and origin.scheme == "https" and origin.hostname not in (old_bind, LOOPBACK, "localhost")
+    if backup and (not keep_origin or origin.hostname == address or ipaddress.IPv4Address(address).is_loopback):
+        raise ValueError("Для резервного входа нужен существующий HTTPS-адрес панели и отдельный IPv4 интерфейса.")
+    if existing and address == old_bind and not backup:
+        return
     config["bind"] = address
     port = config.get("port", 9130)
     if address == LOOPBACK:
@@ -83,14 +85,18 @@ def configure(address, path, template):
         config.pop("tls_cert", None)
         config.pop("tls_key", None)
         config.pop("studio_certificate_label", None)
+        config.pop("backup_https", None)
     else:
         state = Path(config.get("state_dir", "/var/lib/haproxy-studio"))
         old_local_certificate = str(state / ("https-" + old_bind) / "cert.pem")
-        if not keep_origin or not config.get("tls_key") or config.get("tls_cert") in (None, old_local_certificate):
+        if backup or not keep_origin or not config.get("tls_key") or config.get("tls_cert") in (None, old_local_certificate):
             config["tls_cert"], config["tls_key"] = create_certificate(state, address)
             config.pop("studio_certificate_label", None)
         if not keep_origin:
             config["public_url"] = f"https://{address}:{port}"
+            config.pop("backup_https", None)
+        if backup:
+            config["backup_https"] = True
     if not existing:
         packaged_socket = Path("/run/haproxy/admin.sock")
         if packaged_socket.is_socket():
@@ -237,7 +243,7 @@ def main():
     if command == "address":
         print(select_address(args[0]))
     elif command == "configure":
-        configure(args[0], Path(args[1]), Path(args[2]))
+        configure(args[0], Path(args[1]), Path(args[2]), backup=args[3:] == ["yes"])
     elif command == "stats":
         setup_stats(Path(args[0]))
     elif command == "manage":
@@ -247,6 +253,10 @@ def main():
         print("Режим:", "наблюдение" if config.get("read_only", True) else "управление")
         print("Адрес панели:", config.get("public_url", "http://127.0.0.1:9130").rstrip("/")
               + config.get("base_path", "/haproxy-admin").rstrip("/") + "/")
+        if config.get("backup_https"):
+            port = config.get("port", 9130)
+            authority = config["bind"] if port == 443 else f'{config["bind"]}:{port}'
+            print("Резервный адрес:", f'https://{authority}' + config.get("base_path", "/haproxy-admin").rstrip("/") + "/")
         print("Файл начального пароля:", Path(config.get("state_dir", "/var/lib/haproxy-studio")) / "initial-password")
         if config.get("tls_cert"):
             print("Локальный сертификат:", config["tls_cert"])

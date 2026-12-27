@@ -39,6 +39,13 @@ def executable(value):
             return name
     return None
 
+def backup_https_origin(settings):
+    if not (settings.get('backup_https') and settings.get('tls_cert') and studio_proxy_host(settings)):
+        return None
+    address, port = settings['bind'], settings['port']
+    authority = address if port == 443 else f'{address}:{port}'
+    return 'https://' + authority
+
 def load(path=None):
     result = dict(DEFAULTS)
     path = path or os.environ.get("STUDIO_CONFIG")
@@ -67,6 +74,10 @@ def load(path=None):
             raise ValueError("Provide both tls_cert and tls_key")
         if origin.scheme != "https":
             raise ValueError("The direct TLS listener requires an HTTPS public_url")
+    if not isinstance(result.get("backup_https", False), bool):
+        raise ValueError("backup_https must be a boolean")
+    if result.get("backup_https") and not backup_https_origin(result):
+        raise ValueError("Для резервного HTTPS настройте IPv4 интерфейса, tls_cert и tls_key.")
     result["public_url"] = result["public_url"].rstrip("/")
     if not isinstance(result["base_path"], str) or not result["base_path"].startswith("/") or any(x in result["base_path"] for x in ("..", "?", "#", ";")):
         raise ValueError("Invalid base_path")
